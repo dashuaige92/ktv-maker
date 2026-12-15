@@ -14,7 +14,7 @@ from filelock import FileLock
 
 from artwork import source_cover
 from ktv import INLINE, KANA, audio_duration, file_digest, parse_lrc
-from lookup import credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args
+from lookup import music_video_credits, credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args
 from lyric_timing import plain_lines, retime_lyrics, transcribe_lines
 from subtitle_lyrics import caption_lrc
 from upload import DEFAULT_VISIBILITY, VISIBILITIES, save_json
@@ -151,11 +151,25 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
             parse_lrc(content)
             return title, artist or "", lyric, None
     else:
+        verify_artist = False
         candidates = lyric_candidates(title, artist)
+        if (not candidates and (metadata.get("channel") or "").endswith(" - Topic")
+                and not any(k in override for k in ("artist", "title", "candidate", "utaten_url"))
+                and not (job / "source.lrc").is_file()):
+            track, singer = music_video_credits(YOUTUBE + video_id, title, topic_id=video_id)
+            if singer and (credit_key(track), credit_key(singer)) != (credit_key(title), credit_key(artist)):
+                alternate = lyric_candidates(track, singer)
+                if alternate:
+                    title, artist, candidates = track, singer, alternate
+            if not candidates and model is not None:
+                # A title and duration cannot establish the recording on their own.
+                candidates = [entry for entry in lyric_candidates(title, "")
+                              if abs((entry.get("duration") or 0) - duration) <= 2]
+                verify_artist = True
         candidates.sort(key=lambda entry: abs((entry.get("duration") or 0) - duration))
         try:
             lyric = matched_lyrics(candidates, artist, duration, override.get("candidate"),
-                                   job / "source.lrc", verify_timing)
+                                   job / "source.lrc", verify_timing, verify_artist=verify_artist)
         except LyricsNeeded as error:
             print(f"{video_id}: {error}. Trying Japanese subtitles.", flush=True)
             lyric = subtitle_lyrics(video_id, duration, title, artist or "", override, job)
@@ -192,7 +206,7 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
     return title, artist or "", draft_missing_lyrics(video_id, override, job), backing
 
 
-def matched_lyrics(candidates, artist, duration, candidate, lyric, verify_timing):
+def matched_lyrics(candidates, artist, duration, candidate, lyric, verify_timing, *, verify_artist=False):
     if lyric.is_file():
         try:
             parse_lrc(lyric.read_text(encoding="utf-8-sig"))
@@ -215,7 +229,7 @@ def matched_lyrics(candidates, artist, duration, candidate, lyric, verify_timing
         except ValueError:
             continue
         unique_artist = len({credit_key(item.get("artistName") or "") for item in timed}) == 1
-        if abs((entry.get("duration") or 0) - duration) > 2 or not (artist or unique_artist or candidate):
+        if verify_artist or abs((entry.get("duration") or 0) - duration) > 2 or not (artist or unique_artist or candidate):
             synced, detail = verify_timing(synced)
             if not synced:
                 continue

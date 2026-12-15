@@ -123,16 +123,28 @@ def yt_dlp_args():
     return args
 
 
-def music_video_credits(url, title):
+def music_video_credits(url, title, *, topic_id=None):
+    localized = ["--extractor-args", "youtube:lang=ja"] if topic_id else []
     try:
         result = subprocess.run(
-            [sys.executable, "-X", "utf8", *yt_dlp_args(),
+            [sys.executable, "-X", "utf8", *yt_dlp_args(), *localized,
              "--skip-download", "--no-playlist", "--socket-timeout", "12",
              "--dump-single-json", "--", url],
             check=True, capture_output=True, encoding="utf-8", timeout=35,
         )
         metadata = json.loads(result.stdout)
     except (OSError, ValueError, subprocess.SubprocessError):
+        return title, None
+    if topic_id:
+        if not isinstance(metadata, dict) or metadata.get("id") != topic_id:
+            return title, None
+        channel = metadata.get("channel")
+        artist = metadata.get("artist")
+        if isinstance(channel, str) and channel.endswith(" - Topic"):
+            artist = channel.removesuffix(" - Topic")
+        track = metadata.get("track") or metadata.get("title")
+        if all(isinstance(x, str) and x.strip() for x in (track, artist)):
+            return track.strip(), artist.strip()
         return title, None
     if metadata.get("track") and metadata.get("artist"):
         return metadata["track"], metadata["artist"]
