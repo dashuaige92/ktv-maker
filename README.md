@@ -291,8 +291,14 @@ Install with PowerShell using
 `./deploy/install-events.ps1 -Server ubuntu@YOUR_VM -Thread YOUR_DEBUGGER_THREAD_UUID`.
 The KTV Maker Incident Relay task uses pythonw and the existing read-only SSH key.
 It invokes the logged-in Codex desktop CLI only for new incidents, removals,
-recoveries or two consecutive unavailable snapshots. The initial batch is a receipt.
-Later batches request scoped remediation. The interactive Windows session must be
+recoveries or two consecutive unavailable snapshots. The debugger reconciles existing failures once and investigates new ones.
+A separate clone under work/repair-* holds each proposal and regression tests.
+The supervisor limits changed paths, runs tests, pushes main without force and invokes
+deploy/repair.sh via a separate restricted SSH key named ktv-repair. Configure its
+authorized_keys entry with restrict,command="/bin/bash /home/ubuntu/ktv-maker/deploy/repair.sh".
+Oracle verifies main, tests and releases the exact commit, then rechecks the failed
+attempt IDs under lock before adding covered songs to the internal queue.
+Unchanged Failed entries do not trigger repeated repairs. The interactive Windows session must be
 online to receive events. The Linux timers run independently. Keep the hourly
 heartbeat paused and the local media worker disabled.
 
