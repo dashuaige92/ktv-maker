@@ -25,7 +25,8 @@ def run(cwd, *args, timeout=180):
 
 def oracle(server, sha, ids):
     keys = Path.home() / ".ssh"
-    assert sha == "inspect" or re.fullmatch("[0-9a-f]{40}", sha)
+    if sha != "inspect" and not re.fullmatch("[0-9a-f]{40}", sha):
+        raise ValueError("Invalid release")
     pairs = []
     for video, track in ids.items():
         if not re.fullmatch("[a-zA-Z0-9_-]{11}", video) or type(track) is not int:
@@ -59,6 +60,9 @@ def repair(server, work, batch, ids, ask):
     repo = folder / "src"
     plan = folder / "plan.json"
     proposal = folder / "proposal.txt"
+    verified = folder / "verified.json"
+    if verified.exists():
+        return json.loads(verified.read_text())
     if not plan.exists():
         evidence = oracle(server, "inspect", dict.fromkeys(ids, 0))
         if not evidence:
@@ -77,7 +81,8 @@ handles tests, commit, push, Oracle deployment and retries after your answer. On
 these pipeline .py modules {sorted(PIPELINE)} and tests/test_*.py. Include regression tests
 using authored fixtures. Preserve validation, limits, upload safeguards and cached stages.
 Do not hardcode video IDs, song-specific fixes or lyrics. Use {Path(sys.executable).with_name('python.exe')}
--X utf8 -m unittest discover -s tests. Report links, cause, edits and unresolved items.
+-X utf8 -m unittest discover -s tests. If the sandbox cannot launch Python, still submit covered IDs for supervisor testing.
+Report links, cause, edits and unresolved items.
 Last line must be plain RETRY followed by space-separated source IDs covered by the tested fix,
 or RETRY NONE if blocked. Do not claim deployment. Live Oracle evidence follows.
 {json.dumps(state['evidence'], ensure_ascii=False)}"""
@@ -95,11 +100,17 @@ or RETRY NONE if blocked. Do not claim deployment. Live Oracle evidence follows.
         git("diff", "--cached", "--check")
         run(repo, str(Path(sys.executable).with_name("python.exe")), "-X", "utf8", "-m", "unittest",
             "discover", "-s", "tests")
+        if git("diff", "--name-only") or git("ls-files", "--others", "--exclude-standard"):
+            raise RuntimeError("Tests changed repair checkout")
         git("commit", "-m", f"Repair pipeline failures from incident {batch} (#36)")
     sha = git("rev-parse", "HEAD")
     if git("rev-parse", "HEAD^") != state["base"] or git("status", "--porcelain"):
         raise RuntimeError("Unexpected repair checkout")
+    if git("ls-remote", REPO, "refs/heads/main").split()[0] not in {state["base"], sha}:
+        return "Blocked stale proposal because main advanced. No retry issued."
     git("push", REPO, "HEAD:main")
     queued = oracle(server, sha, targets)
     logging.info("Verified Oracle %s, newly queued %s", sha, queued)
-    return f"Verified Oracle release {sha}. Newly queued {queued}. Stale or already retried attempts skipped."
+    outcome = f"Verified Oracle release {sha}. Newly queued {queued}. Stale or already retried attempts skipped."
+    save_json(verified, json.dumps(outcome))
+    return outcome

@@ -298,7 +298,10 @@ deploy/repair.sh via a separate restricted SSH key named ktv-repair. Configure i
 authorized_keys entry with restrict,command="/bin/bash /home/ubuntu/ktv-maker/deploy/repair.sh".
 Oracle verifies main, tests and releases the exact commit, then rechecks the failed
 attempt IDs under lock before adding covered songs to the internal queue.
-Unchanged Failed entries do not trigger repeated repairs. The interactive Windows session must be
+Unchanged Failed entries do not trigger repeated repairs. Interrupted repairs get up to
+three attempts. If the desktop owns the debugger chat, the CLI uses an ephemeral
+repair session and leaves the report in work/codex-delivery-*.report until the
+debugger can resume. Keep the signed-in machine available for delivery. The interactive Windows session must be
 online to receive events. The Linux timers run independently. Keep the hourly
 heartbeat paused and the local media worker disabled.
 

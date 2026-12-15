@@ -41,11 +41,22 @@ def inspect(db, video):
     job = JOBS / video
     detail = dict(row)
     detail["files"] = sorted(p.name for p in job.glob("*") if p.is_file())[:50]
-    from lookup import get_json, youtube_music_credits
+    from lookup import get_json, youtube_music_credits, lyric_candidates
     try:
         info = get_json("https://www.youtube.com/oembed", url="https://youtu.be/" + video, format="json")
         detail.update(title=info["title"][:150], channel=info["author_name"][:100],
                       localized=youtube_music_credits(video))
+        source = job / "ocr-source.mp4"
+        if source.is_file():
+            duration = float(subprocess.check_output(
+                ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                 "-of", "csv=p=0", str(source)], timeout=10))
+            detail["duration"] = duration
+            candidates = lyric_candidates(detail["title"], None)
+            detail["title_matches"] = [
+                {"artist": str(c.get("artistName"))[:100], "duration": c.get("duration"),
+                 "timed": bool(c.get("syncedLyrics"))}
+                for c in candidates if abs((c.get("duration") or 0) - duration) <= 2][:5]
     except Exception as exc:
         detail["lookup_error"] = type(exc).__name__
     return detail
