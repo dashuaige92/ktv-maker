@@ -1,22 +1,33 @@
 # KTV Maker
 
-KTV Maker is a Windows-first toolkit for creating Japanese and Chinese karaoke videos. The current preview takes instrumental audio, timed lyrics, and an optional background video or photo.
+KTV Maker is a Windows-first toolkit for creating Japanese and Chinese karaoke videos. The current preview takes a backing track, timed lyrics, and an optional background video or photo.
 
 ## Render a preview
 
-Use Python 3.10+ and FFmpeg on PATH with the `ass`, `libx264`, and AAC components. From PowerShell:
+Use Python 3.10+, Pillow, and FFmpeg on PATH with the `ass`, `libx264`, and AAC components. From PowerShell:
 
 ```powershell
+python -m pip install Pillow pypinyin
 New-Item -ItemType Directory -Force work | Out-Null
 ffmpeg -hide_banner -y -f lavfi -i "sine=frequency=220:sample_rate=48000" -t 9 work/demo.wav
 python ktv.py --audio work/demo.wav --lyrics examples/preview.lrc
 ```
 
-The command prints the MP4 path. Add `--background path/to/clip.mp4` to override the default background. Photos and videos in `work/backgrounds` form the default library. The renderer picks one deterministically from the audio fingerprint, crops it to fit, and loops video as needed. With an empty library, it uses a solid background. See [background sources](backgrounds.md) for starter assets.
+The command prints the MP4 path. For a local render, use `--cover path/to/artwork.jpg` to frame the full artwork above the lyric rows on a dark, blurred background derived from the same image. Use `--background path/to/clip.mp4` for a full-screen video or image. With neither option, the standalone renderer uses `work/backgrounds` if it contains media, or a solid background otherwise.
 
-The backing track supplies the soundtrack and sets the duration. Use `--font` to select an installed font family and `--work-dir` to move the output elsewhere. The first [DAM-inspired style](https://youtu.be/7uyEmDL9gKg?t=8) uses wide lettering, furigana above kanji, and a red sweep at 1080p and 30 fps. The selected font and outline treatment are provisional.
+The backing track supplies the soundtrack and sets the duration. The [DAM-inspired style](https://youtu.be/7uyEmDL9gKg?t=8) uses two alternating rows, with the next line visible in white, and a red sweep with a white outline at 1080p and 30 fps. The default typeface is [Zen Old Mincho Black](https://fonts.google.com/specimen/Zen+Old+Mincho) under the [SIL Open Font License](fonts/OFL-ZenOldMincho.txt). Use `--font-file` to select another typeface, such as the bundled Kaisei Tokumin ExtraBold or a font with the appropriate Chinese glyphs. Use `--work-dir` to move the output elsewhere.
 
-The renderer accepts UTF-8 line-timed and enhanced LRC. Enhanced lines use absolute inline timestamps and an explicit terminal timestamp as in [the sample](examples/preview.lrc). Standard LRC gets an approximate uniform sweep from the line start to the next marker, capped at six seconds. In either format, `｜夜《よる》` adds furigana. Dictionary readings can be generated with the optional tool below. Review readings against the actual vocal, particularly for alternate or stylized pronunciations.
+The main lyrics keep the same type size and glyph spacing across rows. Overflow wraps into the alternating rows, using balanced widths and favoring word and punctuation breaks. Furigana stays attached to its kanji. Install `SudachiPy` and `sudachidict-core` in the renderer's Python environment to also prefer Japanese phrase boundaries. The alignment environment already includes both packages.
+
+Balanced ASCII or fullwidth parentheses mark backing vocals, including chants that span adjacent cues. The renderer keeps them in the alternating rows in off-white and sweeps only the lead words. Forced alignment uses the lead text and retains backing-only cues for display.
+
+The alignment timing report records unusually stretched or squeezed lead sweeps after alignment repairs. Squeeze detection checks for abrupt compression at a line boundary and considers the line's own pace. For a stretch, the batch can check the Whisper transcript for two independently timed copies of a published phrase. It keeps an inserted repeat only if a second alignment pass resolves the timing and still aligns the following lyric.
+
+Chinese text runs use [Source Han Serif SC Heavy](https://github.com/adobe-fonts/source-han-serif) under the [SIL Open Font License](fonts/OFL-SourceHanSerif.txt). The renderer detects runs before wrapping, using kana, furigana and Chinese character cues to choose a typeface. Bare Han text without kana or furigana is treated as Chinese, since shared Han characters alone cannot identify a language.
+
+Mandarin pinyin appears above each Chinese character with tone marks and follows the lyric sweep. The renderer uses the [pypinyin phrase dictionary](https://pypinyin.readthedocs.io/zh-cn/master/api.html) on each Chinese run before wrapping or applying the sweep. For a name, uncommon phrase, or a reading specific to the recording, use `｜行《py:xíng》` to override one character. The same syntax works inside an enhanced LRC segment and marks the adjoining Han run as Chinese.
+
+The renderer accepts UTF-8 line-timed and enhanced LRC. Enhanced lines use absolute inline timestamps and an explicit terminal timestamp as in [the sample](examples/preview.lrc). Standard LRC gets an approximate uniform sweep from the line start to the next marker, or to the audio end for the final unmarked line. In either format, `｜夜《よる》` adds furigana. The optional tool below prefers song-specific readings from UtaTen and reports dictionary fallbacks.
 
 Reruns reuse a completed render when the audio, background, and generated subtitle track match. Failed encodes leave the final output path unset so the next run can retry.
 
@@ -30,19 +41,173 @@ python -m venv .venv
 .venv/Scripts/python furigana.py work/hologram.lrc work/hologram-ruby.lrc
 ```
 
-The lookup accepts multiple song links and emits one JSON result per unique video ID. An unavailable song or lyric provider produces a per-song result and the next song is still processed. Topic channels supply the artist for this prototype. Other channels are marked for review. The lyric lookup reports candidate recording lengths and albums for selection. Playlist expansion is a later stage.
+The furigana command searches UtaTen using the LRC title and artist or an opening lyric when metadata is absent. Supply `--title`, `--artist`, or `--utaten-url` when the automatic match needs help. Matching UtaTen readings replace embedded Japanese furigana while preserving the lyric text and timestamps. Use `--no-refresh-ruby` to keep existing readings.
+
+The lookup accepts multiple song links and emits one JSON result per unique video ID. It uses Topic channels and structured YouTube music metadata when available. For unofficial uploads, it recognizes common song and artist title formats and checks them against LRCLIB. A title-only match can supply the artist when the timed results identify a single artist within the recording-duration tolerance.
+
+### Try acoustic alignment
+
+This optional stage uses [lyric-align](https://github.com/LampTales/lyric_align/tree/7475efe99084611cfcfea312cc8b91d2b72e2a67)
+with [NextFire's Japanese karaoke checkpoint](https://huggingface.co/NextFire/mms-300m-ForcedAligner-karaoke-ja-Latn/tree/2ab2b5f46539ee284703c281f286b01d2410ee12).
+The checkpoint is licensed CC BY-NC-SA 4.0. Place the checkpoint files in `work/models/nextfire`.
+Install the optional dependencies inside the project environment:
+
+```powershell
+.venv/Scripts/python -m pip install --upgrade pip
+.venv/Scripts/python -m pip install torch --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+.venv/Scripts/python -m pip install "transformers>=4.52,<5" "lyric-align @ git+https://github.com/LampTales/lyric_align.git@7475efe99084611cfcfea312cc8b91d2b72e2a67"
+.venv/Scripts/python align.py --vocals path/to/lead-vocal.flac --lyrics work/hologram-ruby.lrc --model work/models/nextfire
+```
+
+Pass the printed `enhanced.lrc` path to the renderer with the accompaniment and backing-vocal mix as its audio.
+The stage keeps the original line anchors and display text, and uses the isolated lead for timing only.
+Alignment searches through the next LRC marker or the end of the recording. Lines that lack acoustic timings use an approximate sweep across that same interval.
+If several highlight steps are compressed against a blank marker, alignment retries that line through the next sung line or the end of the audio. It uses the retry only if the alignment extends past the blank marker and the compressed tail clears.
+The adjacent `timing-report.json` identifies lines that retained their baseline sweep and includes the model diagnostics for review.
+Matching inputs reuse the saved acoustic alignment.
+
+For songs with Mandarin lines, download the [MMS forced-alignment checkpoint](https://dl.fbaipublicfiles.com/mms/torchaudio/ctc_alignment_mling_uroman/model.pt) and add `--chinese-model work/models/mms-fa/model.pt`. Install `torchaudio` alongside the matching PyTorch distribution. Japanese and English lines use NextFire, while Mandarin lines can include English and use MMS_FA. Lines detected as containing both Japanese and Mandarin retain their baseline sweep and are marked in the report.
+
+## Split a backing track
+
+Set `LALAL_LICENSE_KEY` in the environment or the Git-ignored `.env.local` file. Use the activation key from your LALAL.AI profile.
+
+```powershell
+python split.py work/sources/o71vyLnNtBo.m4a
+```
+
+The command requests LALAL.AI's lead/backing vocal split and saves its combined accompaniment and backing vocals (`mix_no_lead`) as FLAC. Use the printed path with `ktv.py --audio`. Add `--keep-lead` to save `lead-vocal.flac` for alignment from the same split. A rerun reuses the finished mix or resumes polling or downloading from the saved job. Use `--retry-failed` after the provider reports a failed or cancelled task.
+
+## Upload to YouTube
+
+Enable [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) in your Google Cloud project. Save the [Desktop app OAuth client JSON](https://developers.google.com/identity/protocols/oauth2/native-app) as `work/secrets/youtube-oauth-client.json`.
+
+```powershell
+.venv/Scripts/python -m pip install google-auth-oauthlib filelock
+.venv/Scripts/python upload.py auth --channel YOUR_YOUTUBE_CHANNEL_ID
+.venv/Scripts/python upload.py upload path/to/karaoke.mp4 --channel YOUR_YOUTUBE_CHANNEL_ID --title "Song title | Karaoke"
+```
+
+The authorization command opens Google consent in your browser and verifies the resulting channel ID. New uploads are public by default. Use `--privacy private` or `--privacy unlisted` to override that default. OAuth tokens and resumable upload records stay under the Git-ignored `work/secrets` directory.
+
+Run the same command to resume an interrupted transfer or retrieve the recorded video link. If an upload session has expired, check YouTube Studio for an existing upload before starting another. Run `auth --renew` to request new Google consent.
+
+To change an existing video's visibility in place, authorize management with `auth --renew --manage`, then run `upload.py visibility VIDEO_ID --channel YOUR_YOUTUBE_CHANNEL_ID --privacy public`.
+
+## Run a song or playlist from PowerShell
+
+From the project folder, use Python 3.10+ and put FFmpeg and FFprobe on PATH. Configure the LALAL.AI key as described above. Set up YouTube OAuth if you want to upload.
+
+```powershell
+python -m venv .venv
+.venv/Scripts/python -m pip install Pillow yt-dlp ytmusicapi filelock pypinyin pykakasi==2.3.0 google-auth-oauthlib rapidocr-onnxruntime
+.venv/Scripts/python -X utf8 batch.py "https://music.youtube.com/watch?v=VIDEO_ID"
+.venv/Scripts/python batch.py "https://music.youtube.com/playlist?list=PLAYLIST_ID" --channel YOUR_YOUTUBE_CHANNEL_ID --nextfire work/models/nextfire --chinese-model work/models/mms-fa/model.pt
+```
+
+Omit `--channel` to render locally. Without model arguments the renderer uses the available LRC timing. The batch emits a JSON result for each unique track and continues past tracks that need input or fail. The command exits with a nonzero status if any track remains blocked. Use `--retry-failed-splits` to retry a split that the provider marked failed.
+
+The batch looks up release artwork using the source track, artist, and album when available. If it cannot match a release, it uses the source video's thumbnail, then a solid background if no image is available. Artwork is cached per song. Use `--options work/playlist-options.json` to supply a local `cover` image or a full-screen `background` file. The same options file accepts credits, an LRC path, a specific LRCLIB candidate ID, or an UtaTen URL.
+
+```json
+{
+  "abcdefghijk": {"title": "Song title", "artist": "Artist", "lyrics": "work/song.lrc"}
+}
+```
+
+Once an upload succeeds, the batch stores its link per source video ID and destination channel in `work/playlist-jobs`. Rerunning the same playlist retries blocked tracks and returns completed upload links without sending the files again.
+
+Matching UtaTen readings take precedence over embedded Japanese furigana, with inline timestamps preserved. Where a reading cannot be transferred without changing lyric text or timing, the pipeline keeps the embedded reading or fills an empty reading with the dictionary. Set the song's `utaten_url` to pin an exact page or set `refresh_ruby` to `false` to preserve embedded Japanese readings.
+
+### When timed lyrics are missing
+
+The batch checks localized YouTube Music credits first and searches by title when artist credits are unavailable. It tries the closest LRCLIB durations first. For a duration mismatch beyond two seconds, it checks vocal anchors across the recording and shifts the existing LRC when they agree on a common offset. It can generate new timestamps when they do not. If no candidate supplies usable timing, the batch checks human-provided Japanese subtitles. It verifies sung cues against UtaTen and retains source timestamps in `subtitle-draft.lrc`. For live performances with alternate lyrics, set `subtitle_ranges` to reviewed pairs of start and end times in source seconds.
+
+If there are no verified subtitle lyrics, the batch checks plain LRCLIB lyrics and then UtaTen. It uses Faster Whisper on the isolated lead vocal to estimate line timestamps and retains the published text. For Japanese lyrics with incomplete transcript matches, the configured NextFire model can estimate whole-song timing and cross-check it against Whisper. The batch caches the transcript and writes `transcription-draft.lrc` when the match passes its checks. The acoustic aligner can then refine the sweep. Unsafe furigana annotations are skipped and the original lyric text and timing are preserved.
+
+Install the optional local dependency with `python -m pip install faster-whisper`. The batch discovers local Hugging Face model snapshots under `work/models/whisper`. Use `--whisper-model` on the CLI or `whisper_model` in the worker config to point to a specific local Faster Whisper model directory. An explicit `lyrics` override takes precedence and accepts timed LRC or plain lyrics.
+
+When there is no usable timing from those sources, the batch tries OCR on the source video. It saves `ocr-draft.lrc` and `ocr-report.json` under `work/playlist-jobs/VIDEO_ID/` when it finds enough stable captions. Otherwise the scheduled worker moves the song to Failed.
+
+The default scan covers the lower part of the picture. For captions elsewhere, set a song's `ocr_region` to four normalized coordinates, for example `[0.80, 0.15, 0.94, 0.85]` for a vertical caption area on the right. Changing the region triggers a fresh scan. Supply a manually timed LRC when there are no readable onscreen lyrics.
+
+### Replace an upload after editing a render
+
+Use a song URL to replace one track, or a playlist URL to check every track in it. Give the batch the same lyric and model options you want for the new render. Cached stem splits are reused.
+
+```powershell
+.venv/Scripts/python upload.py auth --channel YOUR_YOUTUBE_CHANNEL_ID --renew --manage
+.venv/Scripts/python batch.py "https://music.youtube.com/watch?v=VIDEO_ID" --channel YOUR_YOUTUBE_CHANNEL_ID --options work/playlist-options.json --replace-upload
+```
+
+With `--replace-upload`, the batch compares the rendered MP4 with the previous upload receipt. When it changes, the batch uploads the replacement, verifies processing and visibility, and deletes the previous video recorded for that song and channel. Without the flag, a completed song returns its saved link even after renderer or input changes. Resume an interrupted replacement with the same command.
+
+## Local playlist worker
+
+At the start of each run, the worker reads new published comments and replies on channel videos. Each comment can add a song request even if the same song was requested before. The worker adds the links to Requests before moving songs to Queue, where the batch can reuse a prior upload. It saves the scan position and successful submissions locally so retries can resume. The first scan looks back five minutes.
+
+The worker likes the source comment after accepting an eligible request. After YouTube confirms processing and the song reaches Completed, it replies with the karaoke link. If the song moves to Failed, it sends a short explanation. A source over 10 minutes receives a length rejection reply while it remains in Queue. Requests from replies receive their updates in the enclosing top-level thread. The worker saves pending feedback locally and ignores its own comments during intake.
+
+Source videos longer than 10 minutes stay in Queue. The worker logs the duration rejection and continues with the next track.
+
+KTV Maker allows 50 uploads per channel in a rolling 24-hour window. The worker checks the local upload records before starting each Queue track. At the limit, it ends Queue processing for that run and leaves remaining tracks queued. Uploads through the KTV Maker CLI count toward the same limit.
+
+Authorize playlist management on the KTV channel with `upload.py auth --channel CHANNEL_ID --renew --manage`. Save a local JSON config under `work` with the channel, four distinct workflow playlist IDs, and optional paths for the per-song options file and alignment models. Set `flagged` to an additional playlist owned by the channel to collect source videos with unresolved timing flags. Those videos still move through the normal Completed or Failed workflow.
+
+```json
+{
+  "channel": "YOUR_YOUTUBE_CHANNEL_ID",
+  "requests": "REQUESTS_PLAYLIST_ID",
+  "queue": "QUEUE_PLAYLIST_ID",
+  "completed": "COMPLETED_PLAYLIST_ID",
+  "failed": "FAILED_PLAYLIST_ID",
+  "flagged": "FLAGGED_PLAYLIST_ID",
+  "options": "work/playlist-worker-options.json",
+  "nextfire": "work/models/nextfire",
+  "chinese_model": "work/models/mms-fa/model.pt"
+}
+```
+
+From the project folder, run one cycle with `.venv/Scripts/python -X utf8 -u playlist_worker.py --config work/playlist-worker.json`. For a scheduled Windows run without a visible console, use `.venv/Scripts/pythonw.exe quiet_worker.py --config work/playlist-worker.json --log work/playlist-worker.log` with the project folder as its working directory. Set the task to skip overlapping runs. The worker also holds a local lock.
+
+### Linux worker deployment
+
+For authenticated intake, set `KTV_YOUTUBE_COOKIES` to an absolute path in
+`work/secrets/worker.env` using `KTV_YOUTUBE_COOKIES=/path/to/session.txt`.
+Use a private, writable Netscape file limited to YouTube for the download account.
+Keep both files at mode 600. Without the setting, downloads remain anonymous.
+Replace an expired session between runs. YouTube channel management uses separate OAuth credentials.
+On ARM64 use CPU wheels for torch and torchaudio. The tested Faster Whisper 1.2.1
+environment uses PyAV 17.1.0 because PyAV 19 rejects its metadata_errors argument.
+
+Use a persistent Linux VM with Python, FFmpeg with libass, and disk for models, cached audio and receipts. Place the checkout at `~/ktv-maker`, create a native Linux `.venv`, and install the dependencies and models documented above. Test the model packages on the VM's architecture before cutover.
+
+Transfer the configuration, song overrides, OAuth and LALAL.AI credentials, upload receipts, and playlist job state privately. Keep credentials readable only by the worker account. Preserve the Windows worker until the Linux runtime is ready, then stop the Windows task before copying the final state and starting the Linux worker. Run one cycle with `.venv/bin/python -X utf8 -u playlist_worker.py --config work/playlist-worker.json`.
+
+Install the provided user units and enable lingering for the worker account to run without SSH sessions.
+
+```sh
+mkdir -p ~/.config/systemd/user
+install -m 644 deploy/ktv-worker.service deploy/ktv-worker.timer ~/.config/systemd/user/
+sudo loginctl enable-linger "$(id -un)"
+systemctl --user daemon-reload
+systemctl --user enable --now ktv-worker.timer
+journalctl --user -u ktv-worker.service
+```
+
+Requests are added to Queue before they are removed from Requests. After YouTube confirms a successful upload and processing, the worker adds the source song to Completed before removing it from Queue. If timed lyric lookup and OCR are exhausted, the worker adds the source song to Failed before removing it from Queue and continues with the next song. To retry it, supply a timed lyrics file or candidate in the options file and move the song back to Queue. A temporary processing or playlist transfer error ends the current run and leaves pending Queue entries for the next run. The worker reuses existing uploads and never enables the replacement flag.
 
 ## Pipeline design
 
 | Stage | Planned behavior |
 | --- | --- |
-| Intake | Accept a YouTube or YouTube Music song or playlist link. Normalize songs to video IDs, expand playlists through the [YouTube Data API](https://developers.google.com/youtube/v3/docs/playlistItems/list), and keep the source link and version metadata. Begin with a local audio attachment or an authorized file source for the identified recording. |
-| Stems | Submit audio to [LALAL.AI](https://www.lalal.ai/api/v1/docs/), persist its file and task IDs when available, and resume polling or downloading after a restart. Cache completed instrumentals by audio digest and separation settings. Surface ambiguous submissions for review before resubmitting. Allow local instrumentals to enter at this stage. |
+| Intake | Accept a YouTube or YouTube Music song or playlist link. Normalize songs to video IDs, expand playlists with yt-dlp, and cache audio by source video ID. Keep the source link and version metadata. Allow a local audio attachment for the identified recording. |
+| Stems | Submit audio to [LALAL.AI](https://www.lalal.ai/api/v1/docs/), persist its file and task IDs, and resume polling or downloading after a restart. Cache completed backing tracks by audio digest and separation settings. Surface ambiguous submissions for review before resubmitting. Allow local backing tracks to enter at this stage. |
 | Lyrics | Search a provider with suitable reuse terms, then verify the version and timing granularity. Offer LRC attachment and a timing correction step when lyrics are missing, line-timed, or mismatched. Keep the selected rendition and normalized cues with the job. |
 | Render | Use [FFmpeg and libass](https://ffmpeg.org/ffmpeg-filters.html#ass) to generate a short preview before full export. Use the reference clip to define layout, lyric lead-in, sweep, typography, and whether furigana or pinyin is needed. Evaluate a custom compositor or Resolve integration if the agreed style needs effects the ASS renderer cannot express. |
-| Upload | Add an opt-in [YouTube OAuth upload](https://developers.google.com/youtube/v3/guides/auth/installed-apps) with a private default. Persist the resumable upload session and resulting video ID for retries. Confirm channel, visibility, and metadata before the first upload. |
+| Upload | Opt in to [YouTube OAuth uploads](https://developers.google.com/youtube/v3/guides/auth/installed-apps) by supplying a channel. New uploads default to public. The batch saves the resumable upload session and completed video ID for retries. |
 
-Use SQLite once jobs span multiple stages. Keep status and artifact references per stage, with one claim per job and stage. Keep large media in a configurable workspace directory. Source identity catches repeat links, input fingerprints catch duplicate files and invalidate downstream results when inputs change, and stage state distinguishes missing inputs, running jobs, retryable failures, and completed work. Different recordings of a song remain independently addressable.
+The local batch uses a file lock per song and saves receipts by destination channel. A shared worker deployment can move stage status and artifact references into SQLite, with one claim per job and stage. Keep large media in a configurable workspace directory. Source identity catches repeat links, input fingerprints catch duplicate files and invalidate downstream results when inputs change, and stage state distinguishes missing inputs, running jobs, retryable failures, and completed work. Different recordings of a song remain independently addressable.
 
 ## Milestones
 

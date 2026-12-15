@@ -1,0 +1,234 @@
+"""Estimate line timestamps by matching published lyrics to a Whisper transcript."""
+
+from difflib import SequenceMatcher
+import hashlib
+import json
+from pathlib import Path
+import re
+from statistics import median
+import unicodedata
+
+from ktv import INLINE, KANA, LINE, METADATA, RUBY, file_digest, parse_lrc, stamp_ms
+from subtitle_lyrics import stamp
+from upload import save_json
+
+
+def plain_lines(text):
+    lines = [line.strip() for line in text.splitlines() if line.strip()
+             and not METADATA.fullmatch(line.strip())]
+    return lines if len(lines) >= 3 and not any(LINE.match(line) for line in lines) else []
+
+
+def join_date_words(words):
+    """Keep Japanese date numerals and their counters together for reading conversion."""
+    joined = []
+    for start, end, text in words:
+        if (joined and re.fullmatch(r"[1-9一二三四五六七八九]", joined[-1][2].strip())
+                and text.strip() in {"月", "日"}):
+            previous_start, _, numeral = joined.pop()
+            joined.append((previous_start, end, numeral.strip() + text.strip()))
+        else:
+            joined.append((start, end, text))
+    return joined
+
+
+def word_anchors(lines, words, japanese):
+    if japanese:
+        from pykakasi import kakasi
+        converter = kakasi()
+        words = join_date_words(words)
+
+    def normalize(text):
+        text = unicodedata.normalize("NFKC", RUBY.sub(r"\1", text)).casefold()
+        if japanese:
+            text = re.sub(r"(?<!\d)([1-9])(?=[月日])",
+                          lambda match: "一二三四五六七八九"[int(match[1]) - 1], text)
+            text = "".join(part["hira"] for part in converter.convert(text))
+        return "".join(char for char in text if char.isalnum())
+
+    reference = [normalize(line) for line in lines]
+    transcript = []
+    spans = []
+    for start, end, text in words:
+        letters = normalize(text)
+        transcript.append(letters)
+        for index in range(len(letters)):
+            spans.append((start + index * (end - start) / len(letters),
+                          start + (index + 1) * (end - start) / len(letters)))
+    matcher = SequenceMatcher(None, "".join(reference), "".join(transcript), autojunk=False)
+    mapping = {}
+    for left, right, size in matcher.get_matching_blocks():
+        if size >= 3:
+            mapping.update((left + index, right + index) for index in range(size))
+    rows = []
+    offset = 0
+    previous_end = 0
+    for line in reference:
+        hits = [(pos - offset, mapping[pos]) for pos in range(offset, offset + len(line)) if pos in mapping]
+        offset += len(line)
+        if not hits or len(hits) < 0.4 * len(line):
+            rows.append(None)
+            continue
+        first, last = hits[0], hits[-1]
+        start, end = spans[first[1]][0], spans[last[1]][1]
+        if end <= start:
+            rows.append(None)
+            continue
+        pace = min(0.5, (end - start) / (last[0] - first[0] + 1))
+        rows.append((max(previous_end, start - first[0] * pace),
+                     end + (len(line) - 1 - last[0]) * pace + 0.4,
+                     len(hits) / len(line), first[0]))
+        previous_end = end
+    return rows, len(mapping) / max(1, sum(map(len, reference)))
+
+
+def match_lines(lines, words, duration, japanese=False):
+    rows, coverage = word_anchors(lines, words, japanese)
+    if coverage < 0.65 or any(row is None for row in rows):
+        return None
+
+    output = []
+    for index, (line, (start, end, _, _)) in enumerate(zip(lines, rows)):
+        following = rows[index + 1][0] if index + 1 < len(rows) else duration
+        if round(following * 100) <= round(start * 100):
+            return None
+        output.append(stamp(round(start * 1000)) + line)
+        if following - end > 1:
+            output.append(stamp(round(end * 1000)))
+    result = "\n".join(output) + "\n"
+    try:
+        return result if len(parse_lrc(result)) == len(lines) else None
+    except ValueError:
+        return None
+
+
+def transcript(vocals, model, job, japanese):
+    from faster_whisper import WhisperModel
+
+    language = "ja" if japanese else None
+    weights = (model / "model.bin").stat()
+    key = hashlib.sha256(file_digest(vocals) + repr(
+        ("whisper-v1", model.resolve(), weights.st_size, weights.st_mtime_ns, language)
+    ).encode()).hexdigest()
+    cache = job / f"lyric-transcript-{key}.json"
+    if cache.is_file():
+        words = json.loads(cache.read_text(encoding="utf-8"))
+    else:
+        recognizer = WhisperModel(str(model), device="cpu", compute_type="int8", cpu_threads=8)
+        segments, _ = recognizer.transcribe(str(vocals), language=language, beam_size=5,
+                                           word_timestamps=True, condition_on_previous_text=False)
+        words = [(word.start, word.end, word.word) for segment in segments for word in segment.words or []]
+        save_json(cache, json.dumps(words, ensure_ascii=False))
+    return words
+
+
+def transcribe_lines(lines, vocals, duration, model, job, nextfire=None):
+    japanese = any(KANA.search(line) for line in lines)
+    words = transcript(vocals, model, job, japanese)
+    result = match_lines(lines, words, duration, japanese)
+    if result is None and japanese and nextfire:
+        result = acoustic_line_timing(lines, words, vocals, Path(nextfire), duration)
+    return result
+
+
+def acoustic_line_timing(lines, words, vocals, model, duration):
+    """Fill gaps in Japanese transcript timing with a whole-recording CTC path."""
+    import torch
+    from lyric_align import AlignmentConfig, ModelPaths
+    from lyric_align.languages import LANGUAGES
+    from lyric_align.stages import _ctc_inference, _decode_audio, _forced_align
+
+    anchors, coverage = word_anchors(lines, words, japanese=True)
+    confident = [(index, row[0]) for index, row in enumerate(anchors)
+                 if row is not None and row[2] >= 0.75 and row[3] <= 1]
+    if coverage < 0.4 or len(confident) < 6:
+        return None
+    print("Refining incomplete transcript anchors with whole-song NextFire alignment.", flush=True)
+    torch.set_num_threads(4)
+    config = AlignmentConfig(models=ModelPaths(ctc_model_path=model))
+    infer, vocab, blank = _ctc_inference(config)
+    profile = LANGUAGES["ja-en"]
+    tokens, boundaries = [], [0]
+    for line in lines:
+        surface = RUBY.sub(r"\1", line)
+        reading = profile.read(surface, config.g2p_backend)
+        labels, _, _ = profile.target({"text": surface, "reading": reading.text,
+                                       "surface_spans": reading.spans}, vocab)
+        tokens.extend(vocab[label["text"]] for label in labels)
+        boundaries.append(len(tokens))
+    if any(a == b for a, b in zip(boundaries, boundaries[1:])):
+        return None
+
+    rate = config.sample_rate
+    audio = _decode_audio(vocals, config.ffmpeg_path, rate)
+    # NextFire's convolutional stride is 320 samples at 16 kHz. Overlap chunks
+    # for model context, keeping just the center frames on the shared time grid.
+    stride = rate // 50
+    emissions = []
+    with torch.inference_mode():
+        for start in range(0, len(audio), 15 * rate):
+            end = min(len(audio), start + 15 * rate)
+            left, right = max(0, start - rate), min(len(audio), end + rate)
+            if right - left < 400:
+                break
+            chunk = infer(audio[left:right])
+            emissions.append(chunk[(start - left) // stride:(end - left) // stride].cpu())
+    spans, _ = _forced_align(torch.cat(emissions), tokens, blank)
+    ranges = [(spans[a][0] * 20, spans[b-1][1] * 20)
+              for a, b in zip(boundaries, boundaries[1:])]
+    if any(end <= start or end > round(duration * 1000) for start, end in ranges):
+        return None
+
+    agreeing = [i for i, start in confident if abs(ranges[i][0] / 1000 - start) <= 2.5]
+    print(f"Whole-song alignment agreed with {len(agreeing)}/{len(confident)} confident Whisper anchors.",
+          flush=True)
+    if len(agreeing) < 0.7 * len(confident) or len({3 * i // len(lines) for i in agreeing}) < 3:
+        return None
+    result = []
+    for index, ((start, end), line) in enumerate(zip(ranges, lines)):
+        result.append(stamp(start) + line)
+        following = ranges[index + 1][0] if index + 1 < len(ranges) else round(duration * 1000)
+        if following - end >= 400:
+            result.append(stamp(end))
+    lrc = "\n".join(result) + "\n"
+    try:
+        return lrc if len(parse_lrc(lrc)) == len(lines) else None
+    except ValueError:
+        return None
+
+
+def retime_lyrics(source, vocals, duration, model, job):
+    cues = parse_lrc(source)
+    lines = ["".join(segment[2] for segment in cue.segments) for cue in cues]
+    japanese = any(KANA.search(line) for line in lines)
+    words = transcript(vocals, model, job, japanese)
+    anchors, _ = word_anchors(lines, words, japanese)
+    offsets = [(i, round(anchor[0] * 1000) - cue.start)
+               for i, (anchor, cue) in enumerate(zip(anchors, cues))
+               if anchor is not None and anchor[2] >= 0.7 and anchor[3] <= 1]
+    if len(offsets) >= 6:
+        shift = round(median(delta for _, delta in offsets))
+        agreeing = [i for i, delta in offsets if abs(delta - shift) <= 1200]
+        thirds = {3 * i // len(lines) for i in agreeing}
+        if len(agreeing) >= max(6, 0.75 * len(offsets)) and len(thirds) == 3:
+            def moved(match):
+                value = stamp(max(0, stamp_ms(match) + shift))
+                return "<" + value[1:-1] + ">" if match[0].startswith("<") else value
+
+            shifted = "\n".join(INLINE.sub(moved, LINE.sub(moved, line))
+                                if LINE.match(line) else line for line in source.splitlines()) + "\n"
+            try:
+                parsed = parse_lrc(shifted, audio_end_ms=round(duration * 1000))
+                if len(parsed) == len(cues) and parsed[-1].end <= round(duration * 1000):
+                    final = anchors[-1]
+                    if (final is not None and final[2] >= 0.6
+                            and abs(final[0] * 1000 - parsed[-1].start) <= 1200
+                            and parsed[-1].end == round(duration * 1000)
+                            and not INLINE.search(shifted)):
+                        end = round(final[1] * 1000)
+                        if parsed[-1].start + 10 <= end < parsed[-1].end:
+                            shifted += stamp(end) + "\n"
+                    return shifted, f"verified a {shift / 1000:+.2f}s offset"
+            except ValueError:
+                pass
+    return match_lines(lines, words, duration, japanese), "regenerated timestamps for this recording"

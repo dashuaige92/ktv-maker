@@ -1,0 +1,13 @@
+[Unit]
+Description=KTV Maker playlist worker
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/ktv-maker
+Environment=PATH=%h/ktv-maker/.venv/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=-%h/ktv-maker/work/secrets/worker.env
+ExecStart=%h/ktv-maker/.venv/bin/python -X utf8 -u playlist_worker.py --config work/playlist-worker.json
+TimeoutStartSec=infinity
+UMask=0077

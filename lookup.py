@@ -2,12 +2,24 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
+import sys
+import unicodedata
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import Request, urlopen
+from requests import RequestException
 
 from ktv import parse_lrc
+
+
+PRESENTATION_TAG = r"(?:official(?: music video| video| audio| mv)?|music video|lyric(?:s| video)?|audio|mv|hd|4k|公式)"
+
+
+def credit_key(value):
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
 
 def youtube_id(link: str) -> str:
@@ -34,24 +46,126 @@ def get_json(endpoint: str, **params):
         return json.load(response)
 
 
+def lyric_candidates(title, artist):
+    params = {"track_name": title}
+    if artist:
+        params["artist_name"] = artist
+    records = get_json("https://lrclib.net/api/search", **params)
+    return [record for record in records
+               if credit_key(record.get("trackName") or "") == credit_key(title)
+               and (not artist or credit_key(record.get("artistName") or "") == credit_key(artist))]
+
+
+def synced_candidates(title: str, artist: str, duration: float | None):
+    matches = [record for record in lyric_candidates(title, artist) if record.get("syncedLyrics")]
+    if duration is not None:
+        matches = [record for record in matches
+                   if abs((record.get("duration") or 0) - duration) <= 2]
+    return matches
+
+
+def youtube_music_credits(video_id):
+    """Prefer the music catalog's localized recording title and artist."""
+    try:
+        from ytmusicapi import YTMusic
+        from ytmusicapi.exceptions import YTMusicError
+    except ImportError:
+        return None
+    try:
+        details = YTMusic(language="ja", location="JP").get_song(video_id).get("videoDetails", {})
+    except (RequestException, YTMusicError, ValueError):
+        return None
+    title, artist = details.get("title"), details.get("author")
+    if (details.get("videoId") == video_id and title and artist
+            and details.get("musicVideoType") in {"MUSIC_VIDEO_TYPE_OMV", "MUSIC_VIDEO_TYPE_ATV"}):
+        return title, artist.removesuffix(" - Topic")
+    return None
+
+
+def inferred_lyric_match(title, duration):
+    """Resolve credits from title clues when YouTube supplies no artist."""
+    title = unicodedata.normalize("NFKC", title).strip()
+    title = re.sub(rf"^(?:\s*[\[(【]\s*{PRESENTATION_TAG}\s*[\])】])+", "", title,
+                   flags=re.IGNORECASE).strip()
+    title = re.sub(rf"(?:\s*[\[(【]\s*{PRESENTATION_TAG}\s*[\])】])+$", "", title,
+                   flags=re.IGNORECASE).strip()
+    parts = re.split(r"\s+(?:[-–—/|])\s+", title)
+    if len(parts) == 2 and all(parts):
+        first, second = parts
+        searches = [(first, second), (second, first)]
+    else:
+        searches = []
+
+    matches = []
+    for song, artist in searches:
+        records = synced_candidates(song, artist, duration)
+        if records:
+            matches.append((song, artist, records))
+    if len(matches) == 1:
+        return matches[0]
+    if matches or duration is None:
+        return title, None, []
+
+    records = synced_candidates(title, "", duration)
+    artists = {credit_key(record.get("artistName") or "") for record in records}
+    if len(artists) == 1 and "" not in artists:
+        return records[0]["trackName"], records[0]["artistName"], records
+    return title, None, []
+
+
+def yt_dlp_args():
+    args = ["-m", "yt_dlp", "--ignore-config"]
+    session = os.environ.get("KTV_YOUTUBE_COOKIES")
+    if session:
+        if not Path(session).is_file():
+            raise ValueError("Configured YouTube session file is missing")
+        args.extend(["--cookies", session])
+    return args
+
+
+def music_video_credits(url, title):
+    try:
+        result = subprocess.run(
+            [sys.executable, "-X", "utf8", *yt_dlp_args(),
+             "--skip-download", "--no-playlist", "--socket-timeout", "12",
+             "--dump-single-json", "--", url],
+            check=True, capture_output=True, encoding="utf-8", timeout=35,
+        )
+        metadata = json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return title, None
+    if metadata.get("track") and metadata.get("artist"):
+        return metadata["track"], metadata["artist"]
+    credit = re.fullmatch(r"(.+?)\s+[/／]\s*(.+?)\s*[（(]\s*(?:official(?: music video| mv)?|公式)\s*[）)]",
+                          title, re.IGNORECASE)
+    if credit:
+        return credit[1].strip(), credit[2].strip()
+    return title, None
+
+
 def lookup_song(video_id: str, duration: float | None, candidate: int | None) -> tuple[dict, str | None]:
     url = f"https://www.youtube.com/watch?v={video_id}"
-    metadata = get_json("https://www.youtube.com/oembed", url=url, format="json")
-    title, channel = metadata["title"], metadata["author_name"]
-    artist = channel.removesuffix(" - Topic") if channel.endswith(" - Topic") else None
+    music = youtube_music_credits(video_id)
+    if music:
+        title, artist = music
+        try:
+            channel = get_json("https://www.youtube.com/oembed", url=url, format="json")["author_name"]
+        except (OSError, KeyError, ValueError):
+            channel = artist
+    else:
+        metadata = get_json("https://www.youtube.com/oembed", url=url, format="json")
+        title, channel = metadata["title"], metadata["author_name"]
+        artist = channel.removesuffix(" - Topic") if channel.endswith(" - Topic") else None
+    if artist is None:
+        title, artist = music_video_credits(url, title)
+    if artist:
+        matches = synced_candidates(title, artist, duration)
+    else:
+        title, artist, matches = inferred_lyric_match(title, duration)
     result = {"id": video_id, "title": title, "artist": artist, "channel": channel}
     if artist is None:
         result["status"] = "needs_artist_review"
         return result, None
-
-    records = get_json("https://lrclib.net/api/search", track_name=title, artist_name=artist)
-    matches = [record for record in records
-               if record.get("trackName", "").casefold() == title.casefold()
-               and record.get("artistName", "").casefold() == artist.casefold()
-               and record.get("syncedLyrics")]
-    if duration is not None:
-        matches = [record for record in matches
-                   if abs((record.get("duration") or 0) - duration) <= 2]
 
     result["status"] = "lyrics_candidates" if matches else "needs_timed_lyrics"
     result["candidates"] = [{key: record.get(key) for key in ("id", "albumName", "duration")}
@@ -89,6 +203,9 @@ def main() -> None:
             result, lyrics = lookup_song(video_id, args.duration, args.candidate)
             if lyrics is not None:
                 with args.output.open("x", encoding="utf-8") as handle:
+                    for tag, value in (("ti", result["title"]), ("ar", result["artist"])):
+                        if value and not re.search(rf"^\[{tag}:", lyrics, re.M | re.I):
+                            handle.write(f"[{tag}:{' '.join(value.splitlines())}]\n")
                     handle.write(lyrics)
                 result.update(status="lyrics_saved", file=str(args.output))
         except (OSError, ValueError, KeyError) as error:

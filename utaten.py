@@ -1,0 +1,190 @@
+"""Match UtaTen's contextual kanji readings to an existing timed lyric."""
+
+from difflib import SequenceMatcher
+from html import unescape
+import re
+import unicodedata
+from urllib.parse import unquote, urlencode, urlsplit
+from urllib.request import urlopen
+
+from ktv import INLINE, LINE, RUBY
+
+
+BASE = "https://utaten.com"
+PAGE = re.compile(r"/lyric/[a-z]{2}\d+/?$")
+TAG = re.compile(r"<[^>]+>")
+READING = re.compile(
+    r'<span class="ruby"><span class="rb">(.*?)</span>'
+    r'<span class="rt"[^>]*>(.*?)</span></span>', re.S,
+)
+BLOCK = re.compile(r'<div\s+class="hiragana"[^>]*>(.*?)</div>', re.S)
+KANJI = re.compile(r"[㐀-䶿一-鿿々〆〇豈-﫿𠀀-𮯯]")
+TIMED_MARKUP = re.compile(f"{INLINE.pattern}|{RUBY.pattern}")
+TITLE = re.compile(r'<h2 class="newLyricTitle__main">\s*(.*?)<span', re.S)
+ARTIST = re.compile(r'/artist/\d+/"[^>]*>\s*<span itemprop="name">(.*?)</span>', re.S)
+
+
+def normalized(text):
+    return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
+
+
+def visible_lrc(source, refresh_ruby=True):
+    """Return normalized visible lyrics and their original character offsets."""
+    letters, offsets = [], []
+    line_start = 0
+    for line in source.splitlines(keepends=True):
+        timestamp = LINE.match(line)
+        if timestamp:
+            while extra := LINE.match(line, timestamp.end()):
+                timestamp = extra
+            start = timestamp.end()
+            cursor = start
+            while cursor < len(line):
+                protected = TIMED_MARKUP.match(line, cursor)
+                if protected:
+                    ruby = RUBY.fullmatch(protected[0])
+                    if ruby:
+                        for letter in normalized(ruby[1]):
+                            letters.append(letter)
+                            offsets.append((line_start + cursor, line_start + protected.end())
+                                           if refresh_ruby and not ruby[2].startswith("py:") else None)
+                    cursor = protected.end()
+                    continue
+                for letter in normalized(line[cursor]):
+                    letters.append(letter)
+                    offsets.append((line_start + cursor, line_start + cursor + 1))
+                cursor += 1
+        line_start += len(line)
+    return "".join(letters), offsets
+
+
+def parse_page(page):
+    block = BLOCK.search(page)
+    if not block:
+        return "", []
+    text, annotations, length, cursor = [], [], 0, 0
+    markup = block[1]
+    for match in READING.finditer(markup):
+        prefix = normalized(unescape(TAG.sub("", markup[cursor:match.start()])))
+        base, reading = (unescape(TAG.sub("", value)).strip() for value in match.groups())
+        visible = normalized(base)
+        text.extend((prefix, visible))
+        length += len(prefix)
+        if KANJI.search(base) and re.fullmatch(r"[ぁ-ゖァ-ヺー・\s]+", reading):
+            annotations.append((length, length + len(visible), reading))
+        length += len(visible)
+        cursor = match.end()
+    text.append(normalized(unescape(TAG.sub("", markup[cursor:]))))
+    return "".join(text), annotations
+
+
+def transfer(source, page, refresh_ruby=True):
+    target, offsets = visible_lrc(source, refresh_ruby)
+    reference, ruby = parse_page(page)
+    if not target or not ruby:
+        return source, 0, 0.0
+    # An exact surrounding phrase disambiguates readings of repeated kanji.
+    matcher = SequenceMatcher(None, reference, target, autojunk=False)
+    blocks = [block for block in matcher.get_matching_blocks() if block.size >= 6]
+    coverage = sum(block.size for block in blocks) / len(target)
+    if coverage < 0.70:
+        return source, 0, coverage
+    replacements = []
+    for start, end, reading in ruby:
+        for block in blocks:
+            if block.a <= start and end <= block.a + block.size:
+                left = block.b + start - block.a
+                positions = offsets[left:left + end - start]
+                if not positions or any(pos is None for pos in positions):
+                    break
+                right = left + len(positions)
+                if ((left and offsets[left - 1] == positions[0])
+                        or (right < len(offsets) and offsets[right] == positions[-1])):
+                    break
+                spans = list(dict.fromkeys(positions))
+                if any(a[1] != b[0] for a, b in zip(spans, spans[1:])):
+                    break
+                first, last = spans[0][0], spans[-1][1]
+                literal = RUBY.sub(r"\1", source[first:last])
+                if KANJI.search(literal):
+                    replacements.append((first, last, f"｜{literal}《{reading}》"))
+                break
+    for start, end, text in reversed(replacements):
+        source = source[:start] + text + source[end:]
+    return source, len(replacements), coverage
+
+
+def fetch(url):
+    with urlopen(url, timeout=8) as response:
+        return response.read().decode("utf-8-sig")
+
+
+def validated_url(url):
+    parts = urlsplit(url)
+    if parts.scheme != "https" or parts.netloc not in {"utaten.com", "www.utaten.com"} or not PAGE.fullmatch(parts.path):
+        raise ValueError("Enter a UtaTen lyric page URL")
+    return BASE + parts.path
+
+
+def lyric_lines(title, artist, url=""):
+    if url:
+        urls = [validated_url(url)]
+    else:
+        query = " ".join(filter(None, (title, artist, "うたてん")))
+        listing = unquote(fetch("https://search.yahoo.co.jp/search?" + urlencode({"p": query})))
+        urls = list(dict.fromkeys(re.findall(r"https://utaten\.com/lyric/[a-z]{2}\d+/?", listing)))[:5]
+    matches = []
+    for candidate in urls:
+        page = fetch(candidate)
+        heading, credit, lyric = TITLE.search(page), ARTIST.search(page), BLOCK.search(page)
+        if not (heading and credit and lyric):
+            continue
+        credited = unescape(TAG.sub("", credit[1])).strip()
+        if not url and (normalized(unescape(heading[1])) != normalized(title)
+                        or (artist and normalized(credited) != normalized(artist))):
+            continue
+        body = READING.sub(lambda match: match[1], lyric[1])
+        body = re.sub(r"<br\s*/?>", "\n", body, flags=re.I)
+        lines = [line.strip() for line in unescape(TAG.sub("", body)).splitlines() if line.strip()]
+        if lines:
+            matches.append((lines, credited, candidate))
+            if artist or url:
+                break
+    return matches[0] if len(matches) == 1 else ([], artist, "")
+
+
+def metadata(source, tag):
+    match = re.search(rf"^\[{tag}:([^\r\n]*)\][ \t]*$", source, re.M | re.I)
+    return match[1].strip() if match else ""
+
+
+def reference(source, title="", artist="", url="", refresh_ruby=True):
+    if url:
+        candidates = [validated_url(url)]
+    else:
+        title = title or metadata(source, "ti")
+        artist = artist or metadata(source, "ar")
+        first = next((RUBY.sub(r"\1", INLINE.sub("", LINE.sub("", line))).strip()
+                      for line in source.splitlines() if LINE.match(line) and KANJI.search(line)), "")
+        params = {"title": title, "artist_name": artist} if title else {"body": first[:30]}
+        if not title and len(normalized(first)) < 5:
+            return source, 0, None
+        try:
+            listing = fetch(BASE + "/lyric/search?" + urlencode(params))
+        except OSError:
+            listing = ""
+        paths = re.findall(r'href=["\'](/lyric/[a-z]{2}\d+/?)(?=["\'])', listing)
+        candidates = [BASE + path for path in paths]
+        if not candidates:
+            query = " ".join(filter(None, (title or first[:30], artist if title else "", "うたてん")))
+            listing = unquote(fetch("https://search.yahoo.co.jp/search?" + urlencode({"p": query})))
+            candidates = re.findall(r"https://utaten\.com/lyric/[a-z]{2}\d+/?", listing)
+        candidates = list(dict.fromkeys(candidates))[:5]
+    best = (source, 0, 0.0, None)
+    for candidate in candidates:
+        annotated, count, coverage = transfer(source, fetch(candidate), refresh_ruby)
+        if count and coverage > best[2]:
+            best = (annotated, count, coverage, candidate)
+            if coverage >= 0.98:
+                break
+    return best[0], best[1], best[3]

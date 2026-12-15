@@ -1,0 +1,503 @@
+"""Run the KTV stages for a YouTube song or playlist."""
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.parse import parse_qs, urlsplit
+from urllib.error import HTTPError
+
+from filelock import FileLock
+
+from artwork import source_cover
+from ktv import INLINE, KANA, audio_duration, file_digest, parse_lrc
+from lookup import credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args
+from lyric_repeats import repeat_draft
+from lyric_timing import plain_lines, retime_lyrics, transcribe_lines
+from subtitle_lyrics import caption_lrc
+from upload import DEFAULT_VISIBILITY, VISIBILITIES, save_json
+from utaten import lyric_lines
+
+
+ROOT = Path(__file__).resolve().parent
+SOURCES = ROOT / "work" / "sources"
+JOBS = ROOT / "work" / "playlist-jobs"
+YOUTUBE = "https://www.youtube.com/watch?v="
+VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+MAX_TRACK_SECONDS = 600
+TRACK_TOO_LONG = "Source exceeds the 10-minute limit"
+
+
+class NeedsAttention(ValueError):
+    """The song requires intervention before it can be processed."""
+
+
+class LyricsNeeded(NeedsAttention):
+    """Automatic lyric lookup could not supply a usable timed recording."""
+
+
+class TrackTooLong(ValueError):
+    """The source exceeds the configured duration limit."""
+
+
+def run(*args):
+    result = subprocess.run(
+        [sys.executable, "-X", "utf8", *map(str, args)], cwd=ROOT,
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    if result.returncode:
+        details = result.stderr.strip().splitlines() or result.stdout.strip().splitlines()
+        raise ValueError(details[-1] if details else "A pipeline stage failed")
+    return result.stdout.strip()
+
+
+def playlist_tracks(link):
+    parsed = urlsplit(link)
+    playlist = parse_qs(parsed.query).get("list", [""])[0]
+    if (parsed.scheme != "https" or parsed.hostname not in
+            {"www.youtube.com", "music.youtube.com", "youtube.com"}
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", playlist)):
+        raise ValueError("Provide a YouTube or YouTube Music playlist URL")
+    canonical = "https://www.youtube.com/playlist?list=" + playlist
+    lines = run(*yt_dlp_args(), "--flat-playlist", "--ignore-errors",
+                "--socket-timeout", "20", "--print", "%(id)s", "--", canonical).splitlines()
+    ids = list(dict.fromkeys(line for line in lines if VIDEO_ID.fullmatch(line)))
+    if not ids:
+        raise ValueError("No accessible songs were found in the playlist")
+    return ids
+
+
+def source_audio(video_id):
+    SOURCES.mkdir(parents=True, exist_ok=True)
+    audio = SOURCES / f"{video_id}.m4a"
+    if not audio.is_file():
+        run(*yt_dlp_args(), "--no-playlist", "--no-overwrites",
+            "--socket-timeout", "20", "--match-filter", f"duration <=? {MAX_TRACK_SECONDS}",
+            "-f", "m4a/bestaudio", "-x", "--audio-format", "m4a",
+            "-o", SOURCES / "%(id)s.%(ext)s", "--", YOUTUBE + video_id)
+        if not audio.is_file():
+            raise TrackTooLong(TRACK_TOO_LONG)
+    return audio, audio_duration(audio)
+
+
+def background_options(video_id, title, artist, override, job):
+    if override.get("background"):
+        return ["--background", Path(override["background"]).resolve(strict=True)]
+    if override.get("cover"):
+        return ["--cover", Path(override["cover"]).resolve(strict=True)]
+    cover = job / "source-cover.png"
+    if not cover.is_file():
+        try:
+            metadata = json.loads(run(*yt_dlp_args(), "--no-playlist",
+                                     "--skip-download", "--dump-single-json", "--socket-timeout", "15",
+                                     "--", YOUTUBE + video_id))
+        except ValueError:
+            metadata = {}
+        cover = source_cover(cover, metadata, title, artist)
+    if cover:
+        return ["--cover", cover]
+    print(f"{title}: source artwork unavailable; using a solid background", flush=True)
+    return ["--no-background-library"]
+
+
+def split_track(audio, args, keep_lead):
+    options = ["--keep-lead"] if keep_lead else []
+    if args.retry_failed_splits:
+        options.append("--retry-failed")
+    return Path(run(ROOT / "split.py", audio, *options).splitlines()[-1])
+
+
+def whisper_model(args):
+    configured = getattr(args, "whisper_model", None)
+    if configured:
+        return Path(configured)
+    weights = next(iter(sorted((ROOT / "work/models/whisper").glob("*/snapshots/*/model.bin"))), None)
+    return weights.parent if weights else None
+
+
+def timed_lyrics(video_id, audio, duration, args, override, job):
+    if all(override.get(key) for key in ("title", "artist")):
+        metadata = {key: override[key] for key in ("title", "artist")}
+    else:
+        metadata, _ = lookup_song(video_id, duration, None)
+        if any(override[key] != metadata[key] for key in ("title", "artist") if key in override):
+            metadata.pop("candidates", None)
+        metadata.update({key: override[key] for key in ("title", "artist") if key in override})
+    title, artist = metadata["title"], metadata["artist"]
+    backing = None
+    model = whisper_model(args)
+
+    def vocals():
+        nonlocal backing
+        if backing is None:
+            backing = split_track(audio, args, keep_lead=True)
+        return backing.with_name("lead-vocal.flac")
+
+    def verify_timing(source):
+        if model is None:
+            return None, ""
+        return retime_lyrics(source, vocals(), duration, model, job)
+
+    provided = override.get("lyrics")
+    lines = []
+    candidates = []
+    if provided:
+        lyric = Path(provided).resolve(strict=True)
+        content = lyric.read_text(encoding="utf-8-sig")
+        lines = plain_lines(content)
+        if not lines:
+            parse_lrc(content)
+            return title, artist or "", lyric, None
+    else:
+        candidates = lyric_candidates(title, artist)
+        candidates.sort(key=lambda entry: abs((entry.get("duration") or 0) - duration))
+        try:
+            lyric = matched_lyrics(candidates, artist, duration, override.get("candidate"),
+                                   job / "source.lrc", verify_timing)
+        except LyricsNeeded as error:
+            print(f"{video_id}: {error}. Trying Japanese subtitles.", flush=True)
+            lyric = subtitle_lyrics(video_id, duration, title, artist or "", override, job)
+        if lyric is not None:
+            return title, artist or "", lyric, backing
+
+    if model is not None:
+        def estimate(lines, label):
+            if not lines:
+                return None
+            print(f"{video_id}: estimating {label} lyric timing from the lead vocal.", flush=True)
+            result = transcribe_lines(lines, vocals(), duration, model, job, args.nextfire)
+            if result is not None:
+                lyric = job / "transcription-draft.lrc"
+                save_json(lyric, result)
+                return lyric
+            print(f"{video_id}: transcript did not match enough of the {label} lyrics.", flush=True)
+            return None
+
+        if lines:
+            lyric = estimate(lines, "provided")
+            if lyric:
+                return title, artist or "", lyric, backing
+        for entry in candidates[:3]:
+            lyric = estimate(plain_lines(entry.get("plainLyrics") or ""), "LRCLIB")
+            if lyric:
+                return title, artist or entry.get("artistName") or "", lyric, backing
+        lines, credited, url = lyric_lines(title, artist, override.get("utaten_url", ""))
+        lyric = estimate(lines, "UtaTen")
+        if lyric:
+            print(f"{video_id}: lyric text from {url}", flush=True)
+            return title, artist or credited or "", lyric, backing
+    print(f"{video_id}: No usable lyric timing. Trying lyric OCR.", flush=True)
+    return title, artist or "", draft_missing_lyrics(video_id, override, job), backing
+
+
+def matched_lyrics(candidates, artist, duration, candidate, lyric, verify_timing):
+    if lyric.is_file():
+        try:
+            parse_lrc(lyric.read_text(encoding="utf-8-sig"))
+        except ValueError:
+            pass
+        else:
+            return lyric
+    if candidate is not None:
+        try:
+            candidates = [get_json(f"https://lrclib.net/api/get/{int(candidate)}")]
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            candidates = []
+    timed = [entry for entry in candidates if entry.get("syncedLyrics")]
+    for entry in timed[:3]:
+        synced = entry.get("syncedLyrics")
+        try:
+            parse_lrc(synced)
+        except ValueError:
+            continue
+        unique_artist = len({credit_key(item.get("artistName") or "") for item in timed}) == 1
+        if abs((entry.get("duration") or 0) - duration) > 2 or not (artist or unique_artist or candidate):
+            synced, detail = verify_timing(synced)
+            if not synced:
+                continue
+            print(f"LRCLIB candidate {entry['id']}: {detail}", flush=True)
+        save_json(lyric, synced)
+        print(f"Using LRCLIB candidate {entry['id']}", flush=True)
+        return lyric
+    raise LyricsNeeded("No usable timed LRC matched the recording")
+
+
+def subtitle_lyrics(video_id, duration, title, artist, override, job):
+    captions = job / "source-captions.ja.vtt"
+    if not captions.is_file():
+        source = YOUTUBE + video_id
+        metadata = json.loads(run(*yt_dlp_args(), "--no-playlist",
+                                  "--skip-download", "--dump-single-json", "--socket-timeout", "20",
+                                  "--", source))
+        tracks = metadata.get("subtitles") or {}
+        language = next((code for code in ("ja", "ja-JP")
+                         if any(track.get("ext") == "vtt" for track in tracks.get(code, []))), None)
+        if not language:
+            return None
+        run(*yt_dlp_args(), "--no-playlist", "--skip-download",
+            "--socket-timeout", "20", "--write-subs", "--sub-langs", language, "--sub-format", "vtt",
+            "-o", job / "source-captions.%(ext)s", "--", source)
+        downloaded = job / f"source-captions.{language}.vtt"
+        if not downloaded.is_file():
+            raise ValueError("YouTube did not deliver the advertised Japanese subtitle track")
+        if downloaded != captions:
+            downloaded.replace(captions)
+    result = caption_lrc(captions.read_text(encoding="utf-8-sig"), duration, title, artist,
+                         utaten_url=override.get("utaten_url", ""),
+                         ranges=override.get("subtitle_ranges"))
+    if result is None:
+        return None
+    lyric = job / "subtitle-draft.lrc"
+    save_json(lyric, result)
+    print(f"{video_id}: using Japanese subtitles from {lyric}", flush=True)
+    return lyric
+
+
+def draft_missing_lyrics(video_id, override, job):
+    from lyric_ocr import DEFAULT_REGION
+
+    region = override.get("ocr_region", DEFAULT_REGION)
+    if (not isinstance(region, (tuple, list)) or len(region) != 4
+            or any(type(value) not in (int, float) for value in region)):
+        raise ValueError("ocr_region must contain four numeric coordinates")
+    report = job / "ocr-report.json"
+    draft = job / "ocr-draft.lrc"
+    usable_statuses = {"draft_ready", "review_required"}
+    result = json.loads(report.read_text(encoding="utf-8")) if report.is_file() else {}
+    if result.get("region") != list(region) or (
+            result.get("status") in usable_statuses and not draft.is_file()):
+        videos = [path for path in job.glob("ocr-source.*") if path.suffix in {".mp4", ".webm", ".mkv"}]
+        if videos:
+            video = videos[0]
+        else:
+            video = Path(run(*yt_dlp_args(), "--no-playlist",
+                             "--socket-timeout", "20", "--match-filter", "!is_live",
+                             "--print", "after_move:filepath", "-f", "bv[height<=720]/b[height<=720]",
+                             "-o", job / "ocr-source.%(ext)s", "--", YOUTUBE + video_id).splitlines()[-1])
+        print(f"{video_id}: extracting onscreen lyric timing", flush=True)
+        run(ROOT / "lyric_ocr.py", video, job, "--region", *region)
+        result = json.loads(report.read_text(encoding="utf-8"))
+    if result.get("status") in usable_statuses:
+        parse_lrc(draft.read_text(encoding="utf-8-sig"))
+        print(f"{video_id}: using OCR lyrics from {draft}", flush=True)
+        return draft
+    if result.get("status") == "no_draft":
+        raise LyricsNeeded(f"OCR did not find enough stable captions. See {report} or supply a timed LRC.")
+    raise ValueError(f"Unexpected OCR status in {report}")
+
+
+def publish(record, upload_title, channel, previous=None):
+    options = ["--replaces", youtube_id(previous["url"])] if previous else []
+    url = run(ROOT / "upload.py", "upload", record["video"], "--channel", channel,
+              "--title", upload_title, "--privacy", record["privacy"], *options).splitlines()[-1]
+    return dict(record, status="uploaded", url=url)
+
+
+def finish_replacement(state, pending, channel):
+    transition = json.loads(pending.read_text(encoding="utf-8"))
+    old = transition["previous"]
+    record = transition["replacement"]
+    record.setdefault("privacy", "private")  # Pending replacements created before visibility was recorded.
+    if "url" not in record:
+        if file_digest(Path(record["video"])).hex() != record["sha256"]:
+            raise ValueError("The pending replacement MP4 changed on disk")
+        record = publish(record, transition["upload_title"], channel, old)
+        transition["replacement"] = record
+        save_json(pending, json.dumps(transition, ensure_ascii=False))
+    print(f"{record['title']}: replacement uploaded at {record['url']}", flush=True)
+    run(ROOT / "upload.py", "retire", "--channel", channel, "--old", youtube_id(old["url"]),
+        "--replacement", youtube_id(record["url"]), "--privacy", record["privacy"])
+    save_json(state, json.dumps(record, ensure_ascii=False))
+    pending.unlink()
+    return record
+
+
+def timing_flags(report):
+    return [flag for line in report for flag in line.get("sweep_flags", [])]
+
+
+def enhance_lyrics(lyric, backing, duration, args, job):
+    vocals = backing.with_name("lead-vocal.flac")
+    models = ["--chinese-model", args.chinese_model] if args.chinese_model else []
+
+    def align(source):
+        output = run(ROOT / "align.py", "--vocals", vocals, "--lyrics", source,
+                     "--model", args.nextfire, *models).splitlines()
+        path = Path(output[-1])
+        report = json.loads(path.with_name("timing-report.json").read_text(encoding="utf-8"))
+        return path, output[-2], report
+
+    path, timing, report = align(lyric)
+    flags = timing_flags(report)
+    model = whisper_model(args)
+    if model is None or not any(flag["kind"] == "stretched" for flag in flags):
+        return path, timing, flags, []
+    duration_ms = round(duration * 1000)
+    try:
+        draft, repairs = repeat_draft(lyric.read_text(encoding="utf-8-sig"),
+                                      path.read_text(encoding="utf-8-sig"),
+                                      flags, vocals, model, job, duration_ms)
+        if draft is None:
+            return path, timing, flags, []
+        candidate = job / "repeat-repair.lrc"
+        save_json(candidate, draft)
+        revised, revised_timing, revised_report = align(candidate)
+    except (ImportError, OSError, ValueError, RuntimeError) as error:
+        print(f"Repeat repair could not complete: {error}", flush=True)
+        return path, timing, flags, []
+
+    revised_flags = timing_flags(revised_report)
+    for repair in repairs:
+        start, end = repair["start_ms"], repair["end_ms"]
+        inserted = [line for line in revised_report if start <= line["original_start_ms"] < end]
+        following = next((line for line in revised_report if line["original_start_ms"] >= end
+                          and line["route"] != "backing"), None)
+        if (len(inserted) != repair["lines"] or any(line["status"] != "enhanced" for line in inserted)
+                or following is None or following["status"] != "enhanced"
+                or any(flag["kind"] == "stretched" and flag["start_ms"] < end + 2000
+                       and flag["end_ms"] > start - 1000 for flag in revised_flags)):
+            return path, timing, flags, []
+    if len(revised_flags) >= len(flags):
+        return path, timing, flags, []
+    print(f"Repaired {len(repairs)} omitted lyric repeat(s).", flush=True)
+    return revised, revised_timing, revised_flags, repairs
+
+
+def process(video_id, args, override, job):
+    state = job / ("upload-" + args.channel + ".json") if args.channel else None
+    pending = state.with_suffix(".replacement.json") if state else None
+    if pending and pending.is_file():
+        if not args.replace_upload:
+            raise ValueError("A replacement is pending. Rerun with --replace-upload to finish it.")
+        return finish_replacement(state, pending, args.channel)
+    previous = None
+    if state and state.is_file():
+        previous = json.loads(state.read_text(encoding="utf-8"))
+        if not args.replace_upload:
+            return previous
+
+    (job / "sweep-review.json").unlink(missing_ok=True)
+    print(f"{video_id}: checking audio and lyrics", flush=True)
+    audio, duration = source_audio(video_id)
+    if duration > MAX_TRACK_SECONDS:
+        raise TrackTooLong(TRACK_TOO_LONG)
+    title, artist, lyric, backing = timed_lyrics(video_id, audio, duration, args, override, job)
+    text = lyric.read_text(encoding="utf-8-sig")
+    parse_lrc(text)
+    if KANA.search(text):
+        utaten_url = override.get("utaten_url", "")
+        refresh = override.get("refresh_ruby", True)
+        ruby_key = hashlib.sha256(file_digest(lyric) + json.dumps(
+            [title, artist, utaten_url, refresh], ensure_ascii=False).encode("utf-8")).hexdigest()
+        ruby = job / f"ruby-v4-{ruby_key}.lrc"
+        if not ruby.is_file():
+            inputs = ["--utaten-url", utaten_url] if utaten_url else []
+            if not refresh:
+                inputs.append("--no-refresh-ruby")
+            run(ROOT / "furigana.py", lyric, ruby, "--title", title, "--artist", artist, *inputs)
+        lyric = ruby
+
+    align_requested = bool(args.nextfire and not INLINE.search(text))
+    print(f"{title}: preparing backing track", flush=True)
+    if backing is None:
+        backing = split_track(audio, args, keep_lead=align_requested)
+    timing = "provided enhanced" if INLINE.search(text) else "line-level"
+    flags, repairs = [], []
+    if align_requested:
+        print(f"{title}: aligning lyrics", flush=True)
+        try:
+            lyric, timing, flags, repairs = enhance_lyrics(lyric, backing, duration, args, job)
+        except ValueError as error:
+            timing = f"line-level fallback: {error}"
+
+    save_json(job / "sweep-review.json", json.dumps(flags))
+    print(f"{title}: rendering", flush=True)
+    backdrop = background_options(video_id, title, artist, override, job)
+    video = Path(run(ROOT / "ktv.py", "--audio", backing, "--lyrics", lyric, *backdrop).splitlines()[-1])
+    record = {"id": video_id, "title": title, "status": "rendered",
+              "video": str(video), "timing": timing}
+    window = json.loads(video.with_name("end-screen.json").read_text(encoding="utf-8"))
+    if window:
+        record["end_screen"] = window
+        print(f"{title}: end-screen prompt starts at {window['start_seconds']:.3f}s.", flush=True)
+    if flags:
+        record["sweep_flags"] = flags
+    if repairs:
+        record["repeat_repairs"] = repairs
+    if state:
+        record["privacy"] = args.privacy
+        record["sha256"] = file_digest(video).hex()
+        credit = f"{title} — {artist}" if artist else title
+        upload_title = f"{credit} | Karaoke"[:100]
+        if previous:
+            prior_digest = previous.get("sha256")
+            if prior_digest is None:
+                prior_video = Path(previous["video"])
+                if prior_video.is_file():
+                    prior_digest = file_digest(prior_video).hex()
+            if prior_digest == record["sha256"]:
+                previous["sha256"] = prior_digest
+                save_json(state, json.dumps(previous, ensure_ascii=False))
+                return previous
+            transition = {"previous": previous, "replacement": record, "upload_title": upload_title}
+            save_json(pending, json.dumps(transition, ensure_ascii=False))
+            return finish_replacement(state, pending, args.channel)
+        print(f"{title}: uploading as {args.privacy}", flush=True)
+        record = publish(record, upload_title, args.channel)
+        save_json(state, json.dumps(record, ensure_ascii=False))
+    return record
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", help="YouTube or YouTube Music song or playlist URL")
+    parser.add_argument("--channel", help="Opt in to uploads on this channel")
+    parser.add_argument("--privacy", choices=VISIBILITIES, default=DEFAULT_VISIBILITY,
+                        help="Visibility for new uploads (default: public)")
+    parser.add_argument("--options", type=Path, help="JSON mapping of video IDs to lyric and credit overrides")
+    parser.add_argument("--nextfire", type=Path, help="Local NextFire model directory")
+    parser.add_argument("--whisper-model", type=Path, help="Local Faster Whisper model directory")
+    parser.add_argument("--chinese-model", type=Path, help="Local MMS_FA checkpoint")
+    parser.add_argument("--retry-failed-splits", action="store_true")
+    parser.add_argument("--replace-upload", action="store_true",
+                        help="Replace a completed upload when the rendered MP4 changes")
+    args = parser.parse_args()
+    if args.channel and not re.fullmatch(r"UC[A-Za-z0-9_-]{22}", args.channel):
+        parser.error("Enter a valid YouTube channel ID")
+    if args.replace_upload and not args.channel:
+        parser.error("--replace-upload requires --channel")
+    try:
+        options_text = args.options.read_text(encoding="utf-8-sig") if args.options else "{}"
+        options = json.loads(options_text)
+        if not isinstance(options, dict) or any(not isinstance(item, dict) for item in options.values()):
+            raise ValueError("Options must map video IDs to JSON objects")
+        if urlsplit(args.source).path == "/playlist":
+            tracks = playlist_tracks(args.source)
+        else:
+            tracks = [youtube_id(args.source)]
+    except (OSError, ValueError) as error:
+        parser.exit(1, f"Intake failed: {error}\n")
+
+    results = []
+    for track in tracks:
+        job = JOBS / track
+        try:
+            job.mkdir(parents=True, exist_ok=True)
+            with FileLock(str(job / "job.lock"), timeout=0):
+                result = process(track, args, options.get(track, {}), job)
+        except (OSError, ValueError, KeyError) as error:
+            result = {"id": track, "status": "blocked", "reason": str(error)}
+        print(json.dumps(result, ensure_ascii=False), flush=True)
+        results.append(result)
+    if any(result["status"] == "blocked" for result in results):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
