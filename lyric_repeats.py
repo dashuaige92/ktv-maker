@@ -5,7 +5,6 @@ from difflib import SequenceMatcher
 from functools import cache
 
 from ktv import KANA, RUBY, lead_lyric, parse_lrc
-from lyric_timing import transcript
 from subtitle_lyrics import stamp
 from utaten import normalized
 
@@ -108,11 +107,7 @@ def find_repeats(source, words, flags, duration_ms):
     return cues, accepted
 
 
-def repeat_draft(source, enhanced, flags, vocals, model, job, duration_ms):
-    if not any(flag["kind"] == "stretched" for flag in flags):
-        return None, []
-    words = transcript(vocals, model, job, any(KANA.search(line) for line in source.splitlines()))
-    cues, proposals = find_repeats(source, words, flags, duration_ms)
+def repeat_draft(cues, proposals, enhanced, duration_ms):
     if not proposals:
         return None, []
     aligned = parse_lrc(enhanced, audio_end_ms=duration_ms)

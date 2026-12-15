@@ -7,7 +7,8 @@ After=network-online.target
 Type=oneshot
 WorkingDirectory=%h/ktv-maker
 Environment=PATH=%h/ktv-maker/.venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 MKL_NUM_THREADS=2
 EnvironmentFile=-%h/ktv-maker/work/secrets/worker.env
-ExecStart=%h/ktv-maker/.venv/bin/python -X utf8 -u playlist_worker.py --config work/playlist-worker.json
+ExecStart=%h/ktv-maker/.venv/bin/python -X utf8 -u playlist_worker.py --config work/playlist-worker.json --mode process
 TimeoutStartSec=infinity
 UMask=0077

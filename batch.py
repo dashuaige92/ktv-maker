@@ -15,7 +15,6 @@ from filelock import FileLock
 from artwork import source_cover
 from ktv import INLINE, KANA, audio_duration, file_digest, parse_lrc
 from lookup import credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args
-from lyric_repeats import repeat_draft
 from lyric_timing import plain_lines, retime_lyrics, transcribe_lines
 from subtitle_lyrics import caption_lrc
 from upload import DEFAULT_VISIBILITY, VISIBILITIES, save_json
@@ -43,10 +42,10 @@ class TrackTooLong(ValueError):
     """The source exceeds the configured duration limit."""
 
 
-def run(*args):
+def run(*args, timeout=None):
     result = subprocess.run(
         [sys.executable, "-X", "utf8", *map(str, args)], cwd=ROOT,
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
     )
     if result.returncode:
         details = result.stderr.strip().splitlines() or result.stdout.strip().splitlines()
@@ -325,28 +324,31 @@ def enhance_lyrics(lyric, backing, duration, args, job):
     vocals = backing.with_name("lead-vocal.flac")
     models = ["--chinese-model", args.chinese_model] if args.chinese_model else []
 
-    def align(source):
+    def align(source, timeout=None):
         output = run(ROOT / "align.py", "--vocals", vocals, "--lyrics", source,
-                     "--model", args.nextfire, *models).splitlines()
+                     "--model", args.nextfire, *models, timeout=timeout).splitlines()
         path = Path(output[-1])
         report = json.loads(path.with_name("timing-report.json").read_text(encoding="utf-8"))
         return path, output[-2], report
 
     path, timing, report = align(lyric)
     flags = timing_flags(report)
-    model = whisper_model(args)
-    if model is None or not any(flag["kind"] == "stretched" for flag in flags):
+    if not any(flag["kind"] == "stretched" for flag in flags):
         return path, timing, flags, []
     duration_ms = round(duration * 1000)
     try:
-        draft, repairs = repeat_draft(lyric.read_text(encoding="utf-8-sig"),
-                                      path.read_text(encoding="utf-8-sig"),
-                                      flags, vocals, model, job, duration_ms)
+        print("Checking stretched regions for acoustic repeats (90s limit)", flush=True)
+        draft, repairs = json.loads(run(ROOT / "acoustic_repeat.py", lyric, path, vocals,
+                                       args.nextfire, ROOT / "work/models/whisper-base",
+                                       duration_ms, timeout=90).splitlines()[-1])
         if draft is None:
             return path, timing, flags, []
         candidate = job / "repeat-repair.lrc"
         save_json(candidate, draft)
-        revised, revised_timing, revised_report = align(candidate)
+        revised, revised_timing, revised_report = align(candidate, timeout=240)
+    except subprocess.TimeoutExpired:
+        print("Optional repeat repair timed out. Keeping baseline alignment.", flush=True)
+        return path, timing, flags, []
     except (ImportError, OSError, ValueError, RuntimeError) as error:
         print(f"Repeat repair could not complete: {error}", flush=True)
         return path, timing, flags, []

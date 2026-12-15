@@ -235,7 +235,8 @@ def align(vocals, lyrics, model, work_dir, device, chinese_model=None):
     from filelock import FileLock
 
     if device == "cpu":
-        torch.set_num_threads(min(4, os.cpu_count() or 1))
+        from lyric_timing import cpu_threads
+        torch.set_num_threads(cpu_threads())
     if vocals.suffix.lower() not in {".flac", ".wav", ".mp3"}:
         raise ValueError("Use a FLAC, WAV, or MP3 lead-vocal stem")
     text = lyrics.read_text(encoding="utf-8-sig")

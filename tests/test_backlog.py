@@ -221,3 +221,18 @@ class BacklogTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) FROM tracks").fetchone()[0], 101)
         self.assertEqual(self.api.likes, ["bulk"])
         self.assertFalse(self.calls or self.api.pages)
+
+    def test_independent_intake_while_processing(self):
+        from filelock import FileLock
+        with FileLock(str(self.root / "playlist-worker.lock")):
+            w.run_cycle(self.api, self.config, {}, "intake")
+            self.assertFalse(self.calls)
+            self.assertEqual(self.api.likes, ["a"])
+        self.api.inputs.append(comment("b", "https://youtu.be/otherSong01", "two"))
+        w.run_cycle(self.api, self.config, {}, "process")
+        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(self.api.likes, ["a"])
+        with FileLock(str(self.root / "playlist-worker.lock")):
+            w.run_cycle(self.api, self.config, {}, "intake")
+        self.assertEqual(self.api.likes, ["a", "b"])
+        self.assertEqual(len(self.calls), 3)

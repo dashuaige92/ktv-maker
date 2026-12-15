@@ -21,7 +21,7 @@ The main lyrics keep the same type size and glyph spacing across rows. Overflow 
 
 Balanced ASCII or fullwidth parentheses mark backing vocals, including chants that span adjacent cues. The renderer keeps them in the alternating rows in off-white and sweeps only the lead words. Forced alignment uses the lead text and retains backing-only cues for display.
 
-The alignment timing report records unusually stretched or squeezed lead sweeps after alignment repairs. Squeeze detection checks for abrupt compression at a line boundary and considers the line's own pace. For a stretch, the batch can check the Whisper transcript for two independently timed copies of a published phrase. It keeps an inserted repeat only if a second alignment pass resolves the timing and still aligns the following lyric.
+The alignment timing report records unusually stretched or squeezed lead sweeps after alignment repairs. Squeeze detection checks for abrupt compression at a line boundary and considers the line's own pace. For stretched lines the batch compares single and doubled CTC paths on matching local audio frames. Two independently decoded passages must agree with each other and the target. The current detector uses NextFire targets. Other lines retain their flags. Only marginal candidates can trigger a second opinion from a local Faster Whisper Base checkpoint in `work/models/whisper-base`, limited to the candidate audio. Without that checkpoint, uncertain candidates are skipped. The optional probe is limited to 90 seconds and realignment to 240 seconds. Timeout retains baseline timing. Full transcription remains available for missing timing and source retiming. It keeps an inserted repeat only if a second alignment pass resolves the timing and still aligns the following lyric.
 
 Chinese text runs use [Source Han Serif SC Heavy](https://github.com/adobe-fonts/source-han-serif) under the [SIL Open Font License](fonts/OFL-SourceHanSerif.txt). The renderer detects runs before wrapping, using kana, furigana and Chinese character cues to choose a typeface. Bare Han text without kana or furigana is treated as Chinese, since shared Han characters alone cannot identify a language.
 
@@ -144,7 +144,7 @@ With `--replace-upload`, the batch compares the rendered MP4 with the previous u
 
 ## Comment worker and internal backlog
 
-Run the scheduler on exactly one machine. The worker polls published comments and replies
+Run the scheduler on exactly one machine. The Linux ktv-intake timer handles scanning, imports, acknowledgments and replies every two minutes independently of the ktv-worker processing timer. Use `journalctl --user -u ktv-intake.service` to see polling. The services share the same SQLite state and quota meter with separate locks. The CLI defaults to both phases for a standalone run. Avoid manual combined runs alongside active timers. The worker polls published comments and replies
 on the channel, skips its own posts and records each distinct source link per comment.
 A watch URL with a list parameter requests just the video. An explicit YouTube or YouTube
 Music playlist URL requests its accessible songs. Generated RD and UL mixes are ignored.
@@ -212,7 +212,7 @@ mkdir -p ~/.config/systemd/user
 install -m 644 deploy/ktv-*.service deploy/ktv-*.timer ~/.config/systemd/user/
 sudo loginctl enable-linger "$(id -un)"
 systemctl --user daemon-reload
-systemctl --user enable --now ktv-worker.timer ktv-health.timer
+systemctl --user enable --now ktv-worker.timer ktv-intake.timer ktv-health.timer
 journalctl --user -u ktv-worker.service
 ```
 

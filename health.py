@@ -101,23 +101,31 @@ def snapshot(previous, issues, now, last, free):
                 active=active, history=history)
 
 
-def main():
-    now = int(time.time())
-    free = shutil.disk_usage(ROOT).free / 1024**3
-    props = command("systemctl", "--user", "show", "ktv-worker.service",
+def service_health(name, now, free):
+    props = command("systemctl", "--user", "show", name + ".service",
                     "-p", "ActiveState", "-p", "Result", "-p", "InactiveExitTimestampMonotonic")
     values = dict(row.split("=", 1) for row in props.splitlines())
     running = None
     if values["ActiveState"] in ("active", "activating"):
         running = time.monotonic() - int(values["InactiveExitTimestampMonotonic"]) / 1e6
-    timer = all(subprocess.run(["systemctl", "--user", verb, "--quiet", "ktv-worker.timer"],
+    timer = all(subprocess.run(["systemctl", "--user", verb, "--quiet", name + ".timer"],
                                timeout=10).returncode == 0 for verb in ("is-active", "is-enabled"))
-    lines = command("journalctl", "--user", "-b", "-u", "ktv-worker.service",
-                    "-o", "short-unix", "-n", "2000", "--no-pager").splitlines()
-    issues, last = assess(lines, timer, running, values["Result"], free, now)
+    lines = command("journalctl", "--user", "-b", "-u", name + ".service",
+                    "-o", "short-unix", "-n", "2000", "--no-pager")
+    return assess(lines.replace(name+".service", "ktv-worker.service").splitlines(),
+                  timer, running, values["Result"], free, now)
+
+
+def main():
+    now = int(time.time())
+    free = shutil.disk_usage(ROOT).free / 1024**3
+    issues, last = service_health("ktv-worker", now, free)
+    intake, last_intake = service_health("ktv-intake", now, free)
+    issues.update("comment intake: " + reason for reason in intake if not reason.startswith("disk "))
     issues.update(session_checks())
     previous = json.loads(STATUS.read_text()) if STATUS.is_file() else {}
     state = snapshot(previous, issues, now, last, free)
+    state["last_intake"] = last_intake
     save_json(STATUS, json.dumps(state))
     print("KTV health:", sorted(issues) or "healthy", "free GiB:", state["free_gib"])
 

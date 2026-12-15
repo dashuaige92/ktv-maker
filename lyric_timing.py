@@ -102,6 +102,12 @@ def match_lines(lines, words, duration, japanese=False):
         return None
 
 
+def cpu_threads():
+    import os
+    cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    return max(1, min(4, cores or 1))
+
+
 def transcript(vocals, model, job, japanese):
     from faster_whisper import WhisperModel
 
@@ -114,7 +120,7 @@ def transcript(vocals, model, job, japanese):
     if cache.is_file():
         words = json.loads(cache.read_text(encoding="utf-8"))
     else:
-        recognizer = WhisperModel(str(model), device="cpu", compute_type="int8", cpu_threads=8)
+        recognizer = WhisperModel(str(model), device="cpu", compute_type="int8", cpu_threads=cpu_threads())
         segments, _ = recognizer.transcribe(str(vocals), language=language, beam_size=5,
                                            word_timestamps=True, condition_on_previous_text=False)
         words = [(word.start, word.end, word.word) for segment in segments for word in segment.words or []]
@@ -144,7 +150,7 @@ def acoustic_line_timing(lines, words, vocals, model, duration):
     if coverage < 0.4 or len(confident) < 6:
         return None
     print("Refining incomplete transcript anchors with whole-song NextFire alignment.", flush=True)
-    torch.set_num_threads(4)
+    torch.set_num_threads(cpu_threads())
     config = AlignmentConfig(models=ModelPaths(ctc_model_path=model))
     infer, vocab, blank = _ctc_inference(config)
     profile = LANGUAGES["ja-en"]

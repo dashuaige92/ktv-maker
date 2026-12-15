@@ -348,7 +348,7 @@ def process_backlog(session, config, options, db, meter):
             break
 
 
-def run_cycle(session, config, options):
+def run_cycle(session, config, options, mode="both"):
     channel = config["channel"]
     with closing(b.open_db(batch.JOBS, channel)) as db:
         meter = b.Meter(db, config.get("daily_units", 8500))
@@ -357,13 +357,20 @@ def run_cycle(session, config, options):
             if b.get(db, "quota_stop") == meter.day():
                 LOG.warning("YouTube project quota exhausted, waiting for Pacific midnight")
                 return
+            if mode == "process" and b.next_track(db, int(time.time())) is None:
+                LOG.info("No ready tracks")
+                return
             verify_channel(session, channel)
-            scan(session, channel, db)
+            if mode != "process":
+                scan(session, channel, db)
             meter.floor = max(0, int(config.get("poll_reserve", 1600)))
-            expand(session, db, config)
-            feedback(session, channel, db)
-            process_backlog(session, config, options, db, meter)
-            feedback(session, channel, db)
+            if mode != "process":
+                expand(session, db, config)
+                feedback(session, channel, db)
+            if mode != "intake":
+                process_backlog(session, config, options, db, meter)
+            if mode == "both":
+                feedback(session, channel, db)
         except b.BudgetReached as error:
             LOG.info("Quota pause: %s", error)
         pending = db.execute("""SELECT count(*) FROM tracks t JOIN requests r ON t.request=r.id
@@ -374,6 +381,7 @@ def run_cycle(session, config, options):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--mode", choices=("both", "intake", "process"), default="both")
     parser.add_argument("--log", type=Path, help="Append worker output to this file")
     parser.add_argument("--retry-failed", metavar="VIDEO_ID", help="Schedule one reviewed Failed song locally")
     parser.add_argument("--status", action="store_true", help="Print backlog counts without contacting YouTube")
@@ -407,10 +415,10 @@ def main():
                     "pending_replies": db.execute("SELECT count(*) FROM replies WHERE sent=0").fetchone()[0],
                     "estimated_remaining": b.Meter(db, config.get("daily_units", 8500)).remaining()}))
             return
-        run_worker(args.config, parser)
+        run_worker(args.config, parser, args.mode)
 
 
-def run_worker(config_path, parser):
+def run_worker(config_path, parser, mode="both"):
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(asctime)s %(levelname)s %(message)s")
     try:
         config = json.loads(config_path.read_text(encoding="utf-8-sig"))
@@ -423,13 +431,17 @@ def run_worker(config_path, parser):
         if not isinstance(options, dict) or any(not isinstance(item, dict) for item in options.values()):
             raise ValueError("Options must map video IDs to JSON objects")
         batch.JOBS.mkdir(parents=True, exist_ok=True)
-        with FileLock(str(batch.JOBS / "playlist-worker.lock"), timeout=0):
-            housekeeping.prune(batch.JOBS.parent, apply=True)
+        with ExitStack() as locks:
+            if mode != "intake":
+                locks.enter_context(FileLock(str(batch.JOBS / "playlist-worker.lock"), timeout=0))
+                housekeeping.prune(batch.JOBS.parent, apply=True)
+            if mode != "process":
+                locks.enter_context(FileLock(str(batch.JOBS / "comment-intake.lock"), timeout=0))
             credentials = Credentials.from_authorized_user_file(str(TOKEN_FILE))
             if MANAGE_SCOPE not in (credentials.scopes or ()):
                 raise ValueError("Run upload.py auth --renew --manage to authorize playlist changes")
             with AuthorizedSession(credentials) as session:
-                run_cycle(session, config, options)
+                run_cycle(session, config, options, mode)
     except (GoogleAuthError, *TRACK_ERRORS) as error:
         parser.exit(1, f"Playlist worker failed: {error}\n")
 

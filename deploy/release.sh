@@ -25,10 +25,16 @@ git archive "$1" | tar -x -C "$stage"
 # Preserve the timer's next deadline and never interrupt active processing.
 exec 9>work/playlist-jobs/playlist-worker.lock
 flock -w 45 9
+exec 7>work/playlist-jobs/comment-intake.lock
+flock -w 15 7
 git diff --quiet HEAD
 git merge --ff-only "$1"
 install -m 644 deploy/ktv-*.service deploy/ktv-*.timer "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
+flock -u 7
+flock -u 9
+systemctl --user enable --now ktv-intake.timer
+systemctl --user is-active ktv-intake.timer
 systemctl --user enable --now ktv-health.timer
 systemctl --user is-active ktv-health.timer
 systemctl --user is-enabled ktv-worker.timer

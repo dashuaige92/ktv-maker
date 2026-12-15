@@ -1,0 +1,10 @@
+[Unit]
+Description=Poll YouTube comments independently of rendering
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=2min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

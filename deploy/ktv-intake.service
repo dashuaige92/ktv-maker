@@ -1,0 +1,11 @@
+[Unit]
+Description=Scan YouTube comments and deliver KTV feedback
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/ktv-maker
+ExecStart=%h/ktv-maker/.venv/bin/python -X utf8 -u playlist_worker.py --config work/playlist-worker.json --mode intake
+TimeoutStartSec=5min
+UMask=0077
