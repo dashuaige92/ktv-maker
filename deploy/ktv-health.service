@@ -1,0 +1,10 @@
+[Unit]
+Description=Check KTV worker health independently
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/ktv-maker
+EnvironmentFile=-%h/ktv-maker/work/secrets/worker.env
+ExecStart=%h/ktv-maker/.venv/bin/python health.py
+UMask=0077
+TimeoutStartSec=60

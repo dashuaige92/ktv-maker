@@ -29,6 +29,8 @@ git diff --quiet HEAD
 git merge --ff-only "$1"
 install -m 644 deploy/ktv-*.service deploy/ktv-*.timer "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
+systemctl --user enable --now ktv-health.timer
+systemctl --user is-active ktv-health.timer
 systemctl --user is-enabled ktv-worker.timer
 systemctl --user is-active ktv-worker.timer
 git rev-parse HEAD

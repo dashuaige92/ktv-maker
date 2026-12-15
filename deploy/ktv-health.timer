@@ -1,0 +1,10 @@
+[Unit]
+Description=Monitor the KTV worker
+
+[Timer]
+OnBootSec=90s
+OnUnitInactiveSec=5min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

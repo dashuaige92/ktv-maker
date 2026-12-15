@@ -241,3 +241,20 @@ hashes qualify. Keep paid stems, source audio, lyrics, models, upload receipts,
 drafts and failure history. Historical uploads without confirmation markers stay
 untouched. Below 4 GiB free the worker pauses new Queue jobs before paid work.
 Run `python housekeeping.py` for a dry run or add `--apply` for the same cleanup.
+
+## Health monitoring
+
+The independent ktv-health.timer samples the worker journal and local session
+readiness every five minutes. Inspect work/health.json or run
+`journalctl --user -u ktv-health.service`. It records up to 48 state changes
+without copying provider messages. No provider requests are sent. A session
+can look valid locally and still be revoked remotely. Actual provider errors
+are detected from worker runs. The monitor tolerates a two-hour active job
+and flags ten minutes without a completed idle run.
+
+The local hourly debugger reads only this status over a dedicated SSH key
+restricted on the VM to `restrict,command="/usr/bin/cat /home/ubuntu/ktv-maker/work/health.json"`
+in authorized_keys. Use `python check_cloud.py ubuntu@YOUR_VM` to inspect it.
+Pass --record only when handling notifications. Stale snapshots (>15 minutes)
+and unreachable SSH endpoints raise separate alerts. The Codex inbox check
+requires the local computer online. The Linux timers do not.

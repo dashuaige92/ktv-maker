@@ -1,0 +1,124 @@
+"""Read-only service checks. Never put raw provider responses in the status file."""
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import time
+
+from upload import TOKEN_FILE, save_json
+
+ROOT = Path(__file__).resolve().parent
+STATUS = ROOT / "work/health.json"
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True, timeout=15).strip()
+
+
+def assess(lines, timer, running_for, result, free_gib, now):
+    issues = set()
+    if not timer:
+        issues.add("worker timer stopped or disabled")
+    if free_gib < 4:
+        issues.add("disk critical, queue paused")
+    elif free_gib < 8:
+        issues.add("disk below 8 GiB")
+    events = []
+    for line in lines:
+        when, _, message = line.partition(" ")
+        try:
+            events.append((float(when), message.lower()))
+        except ValueError:
+            continue
+    successes = [stamp for stamp, msg in events if "finished ktv-worker.service" in msg]
+    last = max(successes, default=0)
+    if running_for is not None:
+        if running_for > 7200:
+            issues.add("worker running for more than two hours")
+    elif now - last > 600:
+        issues.add("no successful run in ten minutes")
+    if result != "success":
+        issues.add("worker execution failed")
+    # A cycle can exit successfully even if a provider interrupted queue processing.
+    starts = [t for t, m in events if "starting ktv-worker.service" in m]
+    since = starts[-1] if starts else last
+    if running_for is not None and len(starts) > 1:
+        since = starts[-2]
+    for stamp, msg in events:
+        if stamp < since:
+            continue
+        if any(s in msg for s in ("invalid_grant", "token has been expired", "unauthorized", "http 401")):
+            issues.add("authorization failed")
+        if any(s in msg for s in ("not a bot", "sign in to confirm", "http error 403", "cookies are no longer valid")):
+            issues.add("source download blocked")
+        if "remains pending. ending this run" in msg or "will retry:" in msg:
+            issues.add("queue or comment processing interrupted")
+        if "playlist worker failed" in msg:
+            issues.add("worker execution failed")
+    # Ignore deliberate holds for oversized songs and daily upload limits.
+    pending = {}
+    for stamp, msg in events:
+        match = re.search(r"keeping ([a-z0-9_-]{11}) in queue until", msg)
+        if match:
+            pending.setdefault(match[1], []).append(stamp)
+    if any(times[-1] >= since and times[-1] - times[0] > 3600 for times in pending.values()):
+        issues.add("YouTube processing pending over an hour")
+    return issues, last
+
+
+def session_checks():
+    issues = set()
+    if not TOKEN_FILE.is_file():
+        issues.add("channel credentials missing")
+    if not (os.environ.get("LALAL_LICENSE_KEY") or (ROOT / ".env.local").is_file()):
+        issues.add("stem credentials missing")
+    session = os.environ.get("KTV_YOUTUBE_COOKIES")
+    if not session or not Path(session).is_file():
+        issues.add("download session missing")
+    else:
+        try:
+            from yt_dlp import YoutubeDL
+            from yt_dlp.extractor.youtube import YoutubeIE
+            # Local cookie inspection only. Never save a modified cookie jar.
+            client = YoutubeDL({"cookiefile": session, "quiet": True}, auto_init=False)
+            if not YoutubeIE(client).is_authenticated:
+                issues.add("download login cookies missing or expired")
+        except Exception:
+            issues.add("download session unreadable")
+    return issues
+
+
+def snapshot(previous, issues, now, last, free):
+    active = {key: previous.get("active", {}).get(key, now) for key in sorted(issues)}
+    history = previous.get("history", [])
+    if set(active) != set(previous.get("active", {})):
+        history = (history + [{"at": now, "issues": sorted(active)}])[-48:]
+    return dict(checked_at=now, last_success=last, free_gib=round(free, 2),
+                active=active, history=history)
+
+
+def main():
+    now = int(time.time())
+    free = shutil.disk_usage(ROOT).free / 1024**3
+    props = command("systemctl", "--user", "show", "ktv-worker.service",
+                    "-p", "ActiveState", "-p", "Result", "-p", "InactiveExitTimestampMonotonic")
+    values = dict(row.split("=", 1) for row in props.splitlines())
+    running = None
+    if values["ActiveState"] in ("active", "activating"):
+        running = time.monotonic() - int(values["InactiveExitTimestampMonotonic"]) / 1e6
+    timer = all(subprocess.run(["systemctl", "--user", verb, "--quiet", "ktv-worker.timer"],
+                               timeout=10).returncode == 0 for verb in ("is-active", "is-enabled"))
+    lines = command("journalctl", "--user", "-b", "-u", "ktv-worker.service",
+                    "-o", "short-unix", "-n", "2000", "--no-pager").splitlines()
+    issues, last = assess(lines, timer, running, values["Result"], free, now)
+    issues.update(session_checks())
+    previous = json.loads(STATUS.read_text()) if STATUS.is_file() else {}
+    state = snapshot(previous, issues, now, last, free)
+    save_json(STATUS, json.dumps(state))
+    print("KTV health:", sorted(issues) or "healthy", "free GiB:", state["free_gib"])
+
+
+if __name__ == "__main__":
+    main()
