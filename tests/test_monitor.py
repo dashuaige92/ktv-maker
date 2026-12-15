@@ -21,3 +21,20 @@ class MonitorTests(unittest.TestCase):
         observe(log, 1, "4", "abcdefghijk: checking audio and lyrics")
         observe(log, 2, "5", "Other: rendering")
         self.assertEqual(len(log["runs"]["abcdefghijk"][0]["stages"]), 1)
+
+    def test_distinct_cursors_at_equal_time(self):
+        import json
+        from unittest.mock import patch
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        import monitor
+        data = b"\n".join(json.dumps(dict(__CURSOR=str(i), __REALTIME_TIMESTAMP="100", _PID="7",
+                        MESSAGE=m)).encode() for i, m in enumerate([
+                        "abcdefghijk: checking audio and lyrics", "A: preparing backing track", "A: aligning lyrics"]))
+        with TemporaryDirectory() as tmp, patch.object(monitor, "ROOT", Path(tmp)), patch.object(
+                monitor.subprocess, "check_output", side_effect=[data, b""]) as cmd:
+            first = monitor.journal()
+            second = monitor.journal()
+            self.assertEqual(first, second)
+            self.assertIn("--after-cursor=2", cmd.call_args.args[0])
+            self.assertEqual(second["runs"]["abcdefghijk"][0]["stages"][-1][0], "Alignment")

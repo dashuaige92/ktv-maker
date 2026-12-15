@@ -46,7 +46,17 @@ def observe(log, t, pid, msg):
     elif msg.startswith(video + ": estimating "):
         run["stages"].append(["Transcription", t])
     elif msg.startswith("KTV_STAGE " + video + " "):
-        run["stages"].append([msg.split(" ", 2)[2][:40], t])
+        label = msg.split(" ", 2)[2][:40]
+        if label == "Source" and len(run["stages"]) == 1:
+            run["stages"][0][0] = label
+        elif label == "Artwork" and run["stages"][-1][0] == "Render":
+            run["stages"][-1][0] = label
+        else:
+            run["stages"].append([label, t])
+    elif msg.startswith("Checking stretched regions for acoustic repeats"):
+        run["stages"].append(["Repeat check", t])
+    elif "Processing audio with duration" in msg:
+        run["stages"].append(["Vocal analysis", t])
     elif any(k in msg for k in (f"Keeping {video} in Queue", f"Completed {video}:",
                                  f"Moved {video} to Failed", f"Queue track {video} remains pending")):
         run["end"] = t
@@ -58,7 +68,7 @@ def observe(log, t, pid, msg):
 
 
 def journal():
-    path = ROOT / "stage-history.json"
+    path = ROOT / "stage-history-v2.json"
     log = read(path)
     args = ["journalctl", "--user", "-u", "ktv-worker.service", "-o", "json", "--no-pager",
             "--output-fields=MESSAGE,_PID"]
@@ -68,7 +78,7 @@ def journal():
     for raw in data.splitlines():
         e = json.loads(raw)
         t = int(e["__REALTIME_TIMESTAMP"]) / 1e6
-        if t > log.get("last", 0) and isinstance(e.get("MESSAGE"), str):
+        if isinstance(e.get("MESSAGE"), str):
             observe(log, t, e.get("_PID"), e["MESSAGE"])
         log.update(cursor=e["__CURSOR"], last=t)
     if data:
