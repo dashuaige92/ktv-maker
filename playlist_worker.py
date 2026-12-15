@@ -1,8 +1,8 @@
-"""Process a request cycle and mirror unresolved timing flags for review."""
+"""Ingest comments and run a bounded turn of the internal backlog."""
 
 import argparse
 from collections import defaultdict
-from contextlib import ExitStack, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, closing, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from itertools import chain
 import json
@@ -10,8 +10,9 @@ import logging
 from pathlib import Path
 import re
 import sys
+import time
 from types import SimpleNamespace
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from filelock import FileLock
 from google.auth.exceptions import GoogleAuthError
@@ -19,6 +20,7 @@ from google.auth.transport.requests import AuthorizedSession
 from google.oauth2.credentials import Credentials
 from requests import RequestException
 
+import backlog as b
 import batch
 import housekeeping
 from lookup import youtube_id
@@ -28,7 +30,6 @@ from upload import (DAILY_UPLOAD_LIMIT, DEFAULT_VISIBILITY, MANAGE_SCOPE, TOKEN_
 
 
 API = "https://www.googleapis.com/youtube/v3/"
-PLAYLIST_NAMES = ("requests", "queue", "completed", "failed")
 TRACK_ERRORS = (OSError, ValueError, KeyError, RequestException)
 LOG = logging.getLogger(__name__)
 COMMENT_LINK = re.compile(
@@ -81,14 +82,8 @@ def playlist_entries(session, playlist_id):
         params["pageToken"] = page["nextPageToken"]
 
 
-def move_entries(session, video, source_items, destination_id, destination_entries):
-    add_entry(session, video, destination_id, destination_entries)
-    for item in source_items:
-        api(session, "DELETE", "playlistItems", expected=204, params={"id": item})
-
-
-def add_entry(session, video, destination_id, destination_entries, *, allow_duplicate=False):
-    if allow_duplicate or video not in destination_entries:
+def add_entry(session, video, destination_id, destination_entries):
+    if video not in destination_entries:
         inserted = api(session, "POST", "playlistItems", params={"part": "snippet"}, json={
             "snippet": {"playlistId": destination_id,
                         "resourceId": {"kind": "youtube#video", "videoId": video}},
@@ -96,32 +91,32 @@ def add_entry(session, video, destination_id, destination_entries, *, allow_dupl
         destination_entries.setdefault(video, []).append(inserted["id"])
 
 
-def add_flagged(session, video, flags, playlist, entries):
-    if not playlist or not flags:
-        return entries
-    if entries is None:
-        entries = playlist_entries(session, playlist)
-    add_entry(session, video, playlist, entries)
-    LOG.info("Flagged %s for sweep review at %s", video,
-             ", ".join(f"{flag['start_ms'] / 1000:.2f}s ({flag['kind']})" for flag in flags))
-    return entries
-
-
-def comment_video_ids(text):
+def request_links(text):
     for match in COMMENT_LINK.finditer(text):
         link = match[0].rstrip(".,;:!?)]}’”'")
         link = "https://" + re.sub(r"^https?://", "", link, flags=re.I)
         parts = urlsplit(link)
         host = parts.hostname
         path = parts.path.strip("/").split("/")
+        if host != "youtu.be" and path == ["playlist"]:
+            pid = parse_qs(parts.query).get("list", [""])[0]
+            if re.fullmatch(r"[A-Za-z0-9_-]{2,128}", pid) and not pid.startswith(("RD", "UL")):
+                yield pid, True
+            continue
         if host != "youtu.be" and len(path) == 2 and path[0] in {"shorts", "live"}:
             link = f"https://www.youtube.com/watch?v={path[1]}"
         elif host == "m.youtube.com":
             link = link.replace(parts.netloc, "www.youtube.com", 1)
         try:
-            yield youtube_id(link)
+            yield youtube_id(link), False
         except ValueError:
             continue
+
+
+def comment_video_ids(text):
+    for video, playlist in request_links(text):
+        if not playlist:
+            yield video
 
 
 def comment_pages(session, resource, params):
@@ -134,8 +129,25 @@ def comment_pages(session, resource, params):
         params["pageToken"] = page["nextPageToken"]
 
 
-def scan_comment_requests(session, channel, since, until):
-    videos = {}
+def scan(session, channel, db):
+    until = datetime.now(timezone.utc).replace(microsecond=0)
+    cursor = b.get(db, "before")
+    first_scan = not cursor
+    if not cursor:
+        checkpoint = batch.JOBS / f"comment-scan-{channel}.json"
+        old = json.loads(checkpoint.read_text(encoding="utf-8")) if checkpoint.is_file() else {}
+        if old.get("feedback") or old.get("imported"):
+            raise ValueError("Legacy comment feedback still pending. Reconcile before migration.")
+        cursor = old.get("before", (until - timedelta(minutes=5)).isoformat())
+        with db:
+            b.put(db, "before", cursor)
+    since = datetime.fromisoformat(cursor)
+    if not first_scan:
+        since = max(since - timedelta(minutes=2), datetime.fromisoformat(b.get(db, "cutover") or cursor))
+    else:
+        with db:
+            b.put(db, "cutover", cursor)
+    added = 0
     for thread in comment_pages(session, "commentThreads", {
             "part": "snippet,replies", "allThreadsRelatedToChannelId": channel, "order": "time"}):
         snippet = thread["snippet"]
@@ -147,214 +159,224 @@ def scan_comment_requests(session, channel, since, until):
             replies = comment_pages(session, "comments", {"part": "snippet", "parentId": top["id"]})
         for comment in chain((top,), replies):
             detail = comment["snippet"]
-            if (detail.get("authorChannelId") or {}).get("value") == channel:
+            author = (detail.get("authorChannelId") or {}).get("value")
+            if author == channel:
                 continue
             published = datetime.fromisoformat(detail["publishedAt"].replace("Z", "+00:00"))
             if since <= published < until:
-                videos.update({(comment["id"], video): top["id"]
-                               for video in comment_video_ids(detail.get("textOriginal") or detail["textDisplay"])})
-    return videos
+                with db:
+                    start = db.total_changes
+                    for source, playlist in request_links(detail.get("textOriginal") or detail["textDisplay"]):
+                        b.submit(db, comment["id"], top["id"], author or comment["id"], source, playlist)
+                    added += db.total_changes - start
+    with db:
+        b.put(db, "before", until.isoformat())
+    LOG.info("Comment scan added %d request(s)", added)
 
 
-def import_comment_requests(session, requests_id, requested, videos, state, persist):
-    imported = {tuple(submission) for submission in state.get("imported", [])}
-    pending = [submission for submission in videos if submission not in imported]
-    candidates = list(dict.fromkeys(video for _, video in pending))
-    available = set()
-    for start in range(0, len(candidates), 50):
+def expand(session, db, config):
+    # Limit intake work per poll, not the number of songs in a playlist.
+    rows = db.execute("""SELECT * FROM requests WHERE phase='collect' AND playlist=0
+                         ORDER BY id LIMIT 50""").fetchall()
+    if rows:
         result = api(session, "GET", "videos", params={
-            "part": "id", "id": ",".join(candidates[start:start + 50]),
-        })
-        available.update(item["id"] for item in result["items"])
-    count = 0
-    for submission in pending:
-        comment, video = submission
-        if video in available:
-            add_entry(session, video, requests_id, requested, allow_duplicate=True)
-            imported.add(submission)
-            entry = state["feedback"].setdefault(comment, {"parent": videos[submission], "songs": {}})
-            entry["songs"].setdefault(video, {})
-            state["imported"] = sorted(imported)
-            persist()
-            count += 1
-    return count
-
-
-def comment_outcome(feedback, video, *, url=None, reason=None, rejected=False):
-    changed = False
-    for entry in feedback.values():
-        song = entry["songs"].get(video)
-        if song is None or "message" in song:
+            "part": "status", "id": ",".join(dict.fromkeys(r["source"] for r in rows))})
+        available = {item["id"] for item in result["items"] if item["status"]["privacyStatus"] != "private"}
+        for row in rows:
+            b.page(db, row, [row["source"]] if row["source"] in available else [])
+    for _ in range(10):
+        row = db.execute("""SELECT * FROM requests WHERE phase='collect' AND playlist=1
+                            ORDER BY turn,id LIMIT 1""").fetchone()
+        if not row:
+            break
+        pid = row["source"]
+        if pid in {config.get(k) for k in ("requests", "queue", "completed", "flagged", "failed")}:
+            b.page(db, row, [], error="Please submit a music playlist rather than a service playlist.")
             continue
-        if url:
-            song["message"] = f"Your karaoke request is ready! {url}"
-        else:
-            song["message"] = (f"We couldn't make karaoke for https://youtu.be/{video} because "
-                               f"{reason}. We'll look into it.")
-        if rejected:
-            song["rejected"] = True
-        changed = True
-    return changed
-
-
-def send_comment_feedback(session, channel, feedback, persist, pending, *, likes_only=False):
-    for comment, entry in list(feedback.items()):
-        if likes_only and not entry.get("acknowledged"):
-            try:
-                api(session, "PUT", "comments", params={"part": "snippet"},
-                    json={"id": comment, "snippet": {"viewerRating": "like"}})
-            except TRACK_ERRORS as error:
-                if not isinstance(error, YouTubeError) or not error.comment_unavailable:
-                    LOG.warning("Comment like will retry for %s: %s", comment, error)
-                else:
-                    entry["acknowledged"] = True
-                    persist()
-            else:
-                entry["acknowledged"] = True
-                persist()
-                LOG.info("Liked request comment %s", comment)
-        if likes_only:
-            continue
-        for video, song in list(entry["songs"].items()):
-            message = song.get("message")
-            if not message or (video in pending and not song.get("rejected")):
-                continue
-            try:
-                matching = {reply["id"] for reply in comment_pages(session, "comments", {
-                    "part": "snippet", "parentId": entry["parent"],
-                }) if (reply["snippet"].get("authorChannelId") or {}).get("value") == channel
-                    and (reply["snippet"].get("textOriginal") or reply["snippet"].get("textDisplay")) == message}
-                if "prior_replies" not in song:
-                    song["prior_replies"] = sorted(matching)
-                    persist()
-                if not matching.difference(song["prior_replies"]):
-                    api(session, "POST", "comments", params={"part": "snippet"},
-                        json={"snippet": {"parentId": entry["parent"], "textOriginal": message}})
-            except TRACK_ERRORS as error:
-                if not isinstance(error, YouTubeError) or not error.comment_unavailable:
-                    LOG.warning("Comment reply will retry for %s / %s: %s", comment, video, error)
+        params = {"part": "contentDetails,status", "playlistId": pid, "maxResults": 50}
+        if row["token"]:
+            params["pageToken"] = row["token"]
+        try:
+            if not row["token"]:
+                sources = api(session, "GET", "playlists", params={"part": "status", "id": pid})
+                if not sources["items"] or sources["items"][0]["status"]["privacyStatus"] == "private":
+                    b.page(db, row, [], error=f"Couldn't read playlist {pid}. Please share a public or unlisted playlist.")
                     continue
-                LOG.info("Comment thread unavailable for %s / %s", comment, video)
-            else:
-                LOG.info("Delivered request outcome to %s for %s", comment, video)
-            del entry["songs"][video]
-            persist()
-        if entry.get("acknowledged") and not entry["songs"]:
-            del feedback[comment]
-            persist()
+            data = api(session, "GET", "playlistItems", params=params)
+        except YouTubeError as error:
+            if "invalidPageToken" in error.reasons and row["token"]:
+                with db:
+                    db.execute("DELETE FROM tracks WHERE request=?", (row["id"],))
+                    db.execute("UPDATE requests SET token='', turn=? WHERE id=?", (time.time_ns(), row["id"]))
+                break
+            if error.status in (400, 404) or error.reasons & {"playlistItemsNotAccessible", "playlistNotFound"}:
+                b.page(db, row, [], error=f"Couldn't read playlist {pid}. Please share a public or unlisted playlist.")
+                continue
+            raise
+        videos = (item.get("contentDetails", {}).get("videoId", "") for item in data["items"]
+                  if item.get("status", {}).get("privacyStatus") != "private")
+        b.page(db, row, [v for v in videos if batch.VIDEO_ID.fullmatch(v)], data.get("nextPageToken"))
 
 
-def run_cycle(session, config, options):
-    channel = config["channel"]
-    requests_id, queue_id, completed_id, failed_id = (config[name] for name in PLAYLIST_NAMES)
-    flagged_id = config.get("flagged")
-    verify_channel(session, channel)
-    verify_playlists(session, channel, tuple(config[name] for name in PLAYLIST_NAMES)
-                     + ((flagged_id,) if flagged_id else ()))
-    checkpoint = batch.JOBS / f"comment-scan-{channel}.json"
-    until = datetime.now(timezone.utc).replace(microsecond=0)
-    state = json.loads(checkpoint.read_text(encoding="utf-8")) if checkpoint.is_file() else {}
-    state.setdefault("before", (until - timedelta(minutes=5)).isoformat())
-    feedback = state.setdefault("feedback", {})
-
-    def persist():
-        save_json(checkpoint, json.dumps(state))
-
-    found = None
-    try:
-        since = datetime.fromisoformat(state["before"])
-        found = scan_comment_requests(session, channel, since, until)
-    except TRACK_ERRORS as error:
-        LOG.warning("Comment scan will retry: %s", error)
-    requests = playlist_entries(session, requests_id)
-    queue = playlist_entries(session, queue_id)
-    completed = playlist_entries(session, completed_id)
-    if found is not None:
+def feedback(session, channel, db):
+    # One reaction per comment and a durable reply outbox. Reconcile an interrupted
+    # POST against replies already present before attempting another write.
+    for row in db.execute("SELECT * FROM likes WHERE sent=0 ORDER BY rowid LIMIT 2").fetchall():
         try:
-            count = import_comment_requests(session, requests_id, requests, found, state, persist)
-            state["before"] = until.isoformat()
-            state.pop("imported", None)
-            persist()
-            LOG.info("Comment scan added %d request(s)", count)
-        except TRACK_ERRORS as error:
-            LOG.warning("Comment requests will retry: %s", error)
-    LOG.info("Requests: %d; Queue: %d; Completed: %d", len(requests), len(queue), len(completed))
-    pending = set(requests) | set(queue)
-    send_comment_feedback(session, channel, feedback, persist, pending, likes_only=True)
-    for video, items in requests.items():
+            api(session, "PUT", "comments", params={"part": "snippet"},
+                json={"id": row["comment"], "snippet": {"viewerRating": "like"}})
+        except YouTubeError as error:
+            if not error.comment_unavailable:
+                LOG.warning("Comment like will retry: %s", error)
+                break
+        with db:
+            db.execute("UPDATE likes SET sent=1 WHERE comment=?", (row["comment"],))
+    rows = db.execute("""SELECT replies.*,requests.parent FROM replies
+                         JOIN requests ON requests.id=replies.request
+                         WHERE sent=0 ORDER BY replies.id LIMIT 3""").fetchall()
+    for row in rows:
         try:
-            move_entries(session, video, items, queue_id, queue)
-            LOG.info("Accepted request %s", video)
-        except TRACK_ERRORS as error:
-            LOG.warning("Request %s remains pending. Ending this run: %s", video, error)
-            send_comment_feedback(session, channel, feedback, persist, pending)
-            return
+            matching = {reply["id"] for reply in comment_pages(session, "comments", {
+                "part": "snippet", "parentId": row["parent"]})
+                if (reply["snippet"].get("authorChannelId") or {}).get("value") == channel
+                and (reply["snippet"].get("textOriginal") or reply["snippet"]["textDisplay"]) == row["body"]}
+            if row["baseline"] is None:
+                with db:
+                    db.execute("UPDATE replies SET baseline=? WHERE id=?",
+                               (json.dumps(sorted(matching)), row["id"]))
+            if row["baseline"] is None or not matching.difference(json.loads(row["baseline"])):
+                api(session, "POST", "comments", params={"part": "snippet"},
+                    json={"snippet": {"parentId": row["parent"], "textOriginal": row["body"]}})
+        except YouTubeError as error:
+            if not error.comment_unavailable:
+                LOG.warning("Comment reply will retry: %s", error)
+                break
+        with db:
+            db.execute("UPDATE replies SET sent=1 WHERE id=?", (row["id"],))
 
+
+class AccountedSession:
+    def __init__(self, session, meter):
+        self.session = session
+        self.meter = meter
+
+    def get(self, url, **kwargs):
+        return self.request("GET", url, **kwargs)
+
+    def request(self, method, url, **kwargs):
+        self.meter.charge(1 if method == "GET" else 50)
+        response = self.session.request(method, url, **kwargs)
+        if response.status_code in (403, 429) and any(
+                key in response.text for key in ("quotaExceeded", "dailyLimitExceeded")):
+            self.meter.exhausted()
+            LOG.warning("YouTube project quota exhausted, pausing until Pacific midnight")
+            raise b.BudgetReached("YouTube project quota exhausted")
+        return response
+
+
+def process_backlog(session, config, options, db, meter):
+    channel, failed_id = config["channel"], config["failed"]
     args = SimpleNamespace(
         channel=channel, privacy=DEFAULT_VISIBILITY, replace_upload=False, retry_failed_splits=False,
         nextfire=config.get("nextfire"), chinese_model=config.get("chinese_model"),
         whisper_model=config.get("whisper_model"),
     )
     failed = None
-    flagged = None
-    for video, items in queue.items():
+    for _ in range(3):
+        item = b.next_track(db, int(time.time()))
+        if item is None:
+            break
+        video = item["video"]
+        if recent_uploads(channel) >= DAILY_UPLOAD_LIMIT:
+            LOG.info("%s. Ending Queue processing for this run.", UPLOAD_LIMIT_MESSAGE)
+            break
+        if meter.remaining() < meter.floor + 110:
+            raise b.BudgetReached("reserving capacity for polling and feedback")
+        if not housekeeping.ready(batch.JOBS.parent):
+            break
+        job = batch.JOBS / video
+        job.mkdir(parents=True, exist_ok=True)
         try:
-            if not housekeeping.ready(batch.JOBS.parent):
-                break
-            if recent_uploads(channel) >= DAILY_UPLOAD_LIMIT:
-                LOG.info("%s. Ending Queue processing for this run.", UPLOAD_LIMIT_MESSAGE)
-                break
-            job = batch.JOBS / video
-            job.mkdir(parents=True, exist_ok=True)
             with FileLock(str(job / "job.lock"), timeout=0):
+                # Include the upload subprocess's channel check. Uploads have a separate cap.
+                meter.charge(1)
                 try:
                     record = batch.process(video, args, options.get(video, {}), job)
+                except batch.TrackTooLong:
+                    b.finish(db, item, "too_long", "the source video exceeds the 10-minute limit")
+                    continue
                 except batch.NeedsAttention as error:
                     reason = ("we couldn't find reliable lyric timing" if isinstance(error, batch.LyricsNeeded)
                               else "the song needs manual review")
-                    if comment_outcome(feedback, video, reason=reason):
-                        persist()
-                    review = job / "sweep-review.json"
-                    if flagged_id and review.is_file():
-                        flagged = add_flagged(session, video, json.loads(review.read_text(encoding="utf-8")),
-                                              flagged_id, flagged)
-                    if failed is None:
-                        failed = playlist_entries(session, failed_id)
                     save_json(job / "failed-reason.json", json.dumps(reason.capitalize() + "."))
-                    move_entries(session, video, items, failed_id, failed)
-                    pending.discard(video)
+                    if failed is None:
+                        verify_playlists(session, channel, [failed_id])
+                        failed = playlist_entries(session, failed_id)
+                    add_entry(session, video, failed_id, failed)
+                    b.finish(db, item, "failed", reason)
                     LOG.warning("Moved %s to Failed: %s", video, error)
                     continue
                 published = owned_video(session, channel, youtube_id(record["url"]))
                 if (not published or published["status"]["uploadStatus"] != "processed"
                         or published.get("processingDetails", {}).get("processingStatus") != "succeeded"):
+                    with db:
+                        b.put(db, "wait:" + video, str(int(time.time()) + 100))
+                        db.execute("UPDATE requests SET turn=? WHERE id=?", (time.time_ns(), item["id"]))
                     LOG.info("Keeping %s in Queue until YouTube confirms processing", video)
                     continue
-                flagged = add_flagged(session, video, record.get("sweep_flags", []), flagged_id, flagged)
-                if comment_outcome(feedback, video, url=record["url"]):
-                    persist()
-                move_entries(session, video, items, completed_id, completed)
-                pending.discard(video)
+                if item["retry"] or (job / "failed-reason.json").exists():
+                    if failed is None:
+                        verify_playlists(session, channel, [failed_id])
+                        failed = playlist_entries(session, failed_id)
+                    for entry in failed.get(video, []):
+                        api(session, "DELETE", "playlistItems", expected=204, params={"id": entry})
+                    failed.pop(video, None)
+                b.finish(db, item, "completed", url=record["url"], flagged=record.get("sweep_flags"))
                 try:
                     housekeeping.confirm(job, channel, record)
                 except OSError as error:
                     LOG.warning("Could not mark completed media for cleanup: %s", error)
             LOG.info("Completed %s: %s", video, record["url"])
-        except batch.TrackTooLong as error:
-            LOG.warning("Queue track %s remains pending: %s", video, error)
-            if comment_outcome(feedback, video, reason="the source video exceeds the 10-minute limit",
-                               rejected=True):
-                persist()
         except TRACK_ERRORS as error:
             LOG.warning("Queue track %s remains pending. Ending this run: %s", video, error)
+            # Yield to another requester on the next run, without losing this song.
+            with db:
+                db.execute("UPDATE requests SET turn=? WHERE id=?", (time.time_ns(), item["id"]))
+                b.put(db, "wait:" + video, str(int(time.time()) + 300))
+            if any(word in str(error) for word in ("quotaExceeded", "dailyLimitExceeded")):
+                meter.exhausted()
             break
-    send_comment_feedback(session, channel, feedback, persist, pending)
+
+
+def run_cycle(session, config, options):
+    channel = config["channel"]
+    with closing(b.open_db(batch.JOBS, channel)) as db:
+        meter = b.Meter(db, config.get("daily_units", 8500))
+        session = AccountedSession(session, meter)
+        try:
+            if b.get(db, "quota_stop") == meter.day():
+                LOG.warning("YouTube project quota exhausted, waiting for Pacific midnight")
+                return
+            verify_channel(session, channel)
+            scan(session, channel, db)
+            meter.floor = max(0, int(config.get("poll_reserve", 1600)))
+            expand(session, db, config)
+            feedback(session, channel, db)
+            process_backlog(session, config, options, db, meter)
+            feedback(session, channel, db)
+        except b.BudgetReached as error:
+            LOG.info("Quota pause: %s", error)
+        pending = db.execute("""SELECT count(*) FROM tracks t JOIN requests r ON t.request=r.id
+                              WHERE r.phase='ready' AND t.result IS NULL""").fetchone()[0]
+        LOG.info("Internal backlog: %d queued, %d estimated units remaining", pending, meter.remaining())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--log", type=Path, help="Append worker output to this file")
+    parser.add_argument("--retry-failed", metavar="VIDEO_ID", help="Schedule one reviewed Failed song locally")
+    parser.add_argument("--status", action="store_true", help="Print backlog counts without contacting YouTube")
     args = parser.parse_args()
     with ExitStack() as stack:
         if args.log:
@@ -366,6 +388,25 @@ def main():
             stream = stack.enter_context(args.log.open("a", encoding=encoding, buffering=1))
             stack.enter_context(redirect_stdout(stream))
             stack.enter_context(redirect_stderr(stream))
+        if args.retry_failed or args.status:
+            config = json.loads(args.config.read_text(encoding="utf-8-sig"))
+            channel = config["channel"]
+            if not re.fullmatch(r"UC[A-Za-z0-9_-]{22}", channel):
+                parser.error("Invalid channel")
+            with closing(b.open_db(batch.JOBS, channel)) as db:
+                if args.retry_failed:
+                    video = args.retry_failed
+                    if not batch.VIDEO_ID.fullmatch(video) or not (batch.JOBS / video / "failed-reason.json").is_file():
+                        parser.error("Expected a recorded failure ID")
+                    with FileLock(str(batch.JOBS / "playlist-worker.lock"), timeout=0):
+                        b.retry_failed(db, video)
+                print(json.dumps({
+                    "collecting": db.execute("SELECT count(*) FROM requests WHERE phase='collect'").fetchone()[0],
+                    "tracks": dict(db.execute("SELECT coalesce(result,'pending'),count(*) FROM tracks GROUP BY result")),
+                    "flagged": db.execute("SELECT count(*) FROM tracks WHERE flagged=1").fetchone()[0],
+                    "pending_replies": db.execute("SELECT count(*) FROM replies WHERE sent=0").fetchone()[0],
+                    "estimated_remaining": b.Meter(db, config.get("daily_units", 8500)).remaining()}))
+            return
         run_worker(args.config, parser)
 
 
@@ -373,11 +414,8 @@ def run_worker(config_path, parser):
     logging.basicConfig(level=logging.INFO, stream=sys.stdout, format="%(asctime)s %(levelname)s %(message)s")
     try:
         config = json.loads(config_path.read_text(encoding="utf-8-sig"))
-        playlists = [config[name] for name in PLAYLIST_NAMES]
-        if config.get("flagged"):
-            playlists.append(config["flagged"])
-        if len(set(playlists)) != len(playlists) or any(not re.fullmatch(r"[A-Za-z0-9_-]+", pid) for pid in playlists):
-            raise ValueError("Configure distinct YouTube playlist IDs")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", config["failed"]):
+            raise ValueError("Configure the Failed playlist ID")
         if not re.fullmatch(r"UC[A-Za-z0-9_-]{22}", config["channel"]):
             raise ValueError("Configure the expected YouTube channel ID")
         options_path = Path(config["options"]) if config.get("options") else None

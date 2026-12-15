@@ -57,6 +57,8 @@ def assess(lines, timer, running_for, result, free_gib, now):
             issues.add("queue or comment processing interrupted")
         if "playlist worker failed" in msg:
             issues.add("worker execution failed")
+        if "youtube project quota exhausted" in msg:
+            issues.add("YouTube project quota exhausted")
     # Ignore deliberate holds for oversized songs and daily upload limits.
     pending = {}
     for stamp, msg in events:

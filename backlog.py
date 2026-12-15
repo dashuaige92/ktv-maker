@@ -1,0 +1,170 @@
+"""Durable per-channel intake, scheduling, feedback and Data API accounting."""
+from datetime import datetime
+import sqlite3
+import time
+from zoneinfo import ZoneInfo
+
+PACIFIC = ZoneInfo("America/Los_Angeles")
+PROGRESS = 25
+
+
+class BudgetReached(Exception):
+    pass
+
+
+def open_db(root, channel):
+    db = sqlite3.connect(root / f"backlog-{channel}.sqlite3", timeout=15)
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS quota (day TEXT PRIMARY KEY, used INTEGER);
+        CREATE TABLE IF NOT EXISTS requests (
+            id INTEGER PRIMARY KEY, comment TEXT, parent TEXT, author TEXT, source TEXT,
+            playlist INTEGER, phase TEXT DEFAULT 'collect', token TEXT DEFAULT '',
+            turn INTEGER DEFAULT 0, retry INTEGER DEFAULT 0,
+            UNIQUE(comment,source,playlist));
+        CREATE TABLE IF NOT EXISTS tracks (
+            id INTEGER PRIMARY KEY, request INTEGER, video TEXT, result TEXT, reason TEXT,
+            url TEXT, flagged INTEGER DEFAULT 0, UNIQUE(request,video));
+        CREATE INDEX IF NOT EXISTS worklist ON tracks(result,request,id);
+        CREATE TABLE IF NOT EXISTS replies (
+            id INTEGER PRIMARY KEY, request INTEGER, kind TEXT, body TEXT,
+            baseline TEXT, sent INTEGER DEFAULT 0, UNIQUE(request,kind));
+        CREATE TABLE IF NOT EXISTS reported (track INTEGER PRIMARY KEY, request INTEGER);
+        CREATE TABLE IF NOT EXISTS likes (comment TEXT PRIMARY KEY, sent INTEGER DEFAULT 0);
+    """)
+    return db
+
+
+def get(db, key):
+    row = db.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row[0] if row else None
+
+
+def put(db, key, value):
+    db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (key, value))
+
+
+class Meter:
+    def __init__(self, db, limit=8500):
+        self.db = db
+        self.limit = min(9500, int(limit))
+        if self.limit <= 0:
+            raise ValueError("daily_units must be positive")
+        self.floor = 0
+
+    def day(self):
+        return datetime.now(PACIFIC).date().isoformat()
+
+    def remaining(self):
+        day = self.day()
+        row = self.db.execute("SELECT used FROM quota WHERE day=?", (day,)).fetchone()
+        return self.limit - (row[0] if row else 0)
+
+    def charge(self, units):
+        # Commit BEFORE making a request. Failed requests and restarts still count.
+        with self.db:
+            day = self.day()
+            self.db.execute("INSERT OR IGNORE INTO quota VALUES (?,0)", (day,))
+            if not self.db.execute(
+                    "UPDATE quota SET used=used+? WHERE day=? AND used+?<=?",
+                    (units, day, units, self.limit - self.floor)).rowcount:
+                raise BudgetReached("local YouTube quota budget reached")
+
+    def exhausted(self):
+        with self.db:
+            put(self.db, "quota_stop", self.day())
+            self.db.execute("INSERT OR REPLACE INTO quota VALUES (?,?)", (self.day(), self.limit))
+
+
+def submit(db, comment, parent, author, source, playlist=False, retry=False):
+    db.execute("""INSERT OR IGNORE INTO requests(comment,parent,author,source,playlist,retry)
+                  VALUES(?,?,?,?,?,?)""", (comment, parent, author, source, playlist, retry))
+
+
+def reply(db, request, kind, body):
+    if request["parent"]:
+        db.execute("INSERT OR IGNORE INTO replies(request,kind,body) VALUES(?,?,?)",
+                   (request["id"], kind, body))
+
+
+def page(db, request, videos, token="", error=None):
+    key = request["id"]
+    with db:
+        db.executemany("INSERT OR IGNORE INTO tracks(request,video) VALUES(?,?)",
+                       ((key, video) for video in videos))
+        if token:
+            db.execute("UPDATE requests SET token=?,turn=? WHERE id=?", (token, time.time_ns(), key))
+            return
+        count = db.execute("SELECT count(*) FROM tracks WHERE request=?", (key,)).fetchone()[0]
+        db.execute("UPDATE requests SET phase=?,token='',turn=0 WHERE id=?",
+                   ("ready" if count and not error else "done", key))
+        if error or not count:
+            db.execute("DELETE FROM tracks WHERE request=?", (key,))
+            reply(db, request, "invalid", error or "No accessible songs were found in that request.")
+            return
+        if request["parent"]:
+            db.execute("INSERT OR IGNORE INTO likes(comment) VALUES(?)", (request["comment"],))
+        if request["playlist"]:
+            reply(db, request, "accepted",
+                  f"Playlist {request['source']} accepted! {count} unique songs queued. "
+                  f"I’ll post progress here every {PROGRESS} songs and when finished.")
+
+
+def next_track(db, now):
+    # Least recently served author first, even across restarts and multiple lists.
+    return db.execute("""
+        WITH served AS (SELECT author,max(turn) AS last FROM requests
+                        WHERE phase!='collect' GROUP BY author)
+        SELECT r.*,t.id AS track,t.video FROM requests r JOIN served USING(author)
+        JOIN tracks t ON t.request=r.id WHERE r.phase='ready' AND t.result IS NULL
+        AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='wait:'||t.video
+                         AND CAST(s.value AS INTEGER)>?)
+        ORDER BY served.last,r.turn,r.id,t.id LIMIT 1""", (now,)).fetchone()
+
+
+def finish(db, item, result, reason="", url="", flagged=False):
+    with db:
+        db.execute("DELETE FROM settings WHERE key=?", ("wait:" + item["video"],))
+        db.execute("UPDATE requests SET turn=? WHERE id=?", (time.time_ns(), item["id"]))
+        db.execute("UPDATE tracks SET result=?,reason=?,url=?,flagged=? WHERE id=?",
+                   (result, reason, url, bool(flagged), item["track"]))
+        key = item["id"]
+        total, done = db.execute("SELECT count(*),count(result) FROM tracks WHERE request=?",
+                                 (key,)).fetchone()
+        if done == total:
+            db.execute("UPDATE requests SET phase='done' WHERE id=?", (key,))
+        if not item["playlist"]:
+            message = (f"Your karaoke request is ready! {url}" if url else
+                       f"We couldn't make karaoke for https://youtu.be/{item['video']} "
+                       f"because {reason}. We'll look into it.")
+            reply(db, item, "result", message)
+        elif done == total or done % PROGRESS == 0:
+            # rowid order can differ from completion order when processing is delayed.
+            rows = db.execute("""SELECT video,url,reason FROM tracks WHERE request=?
+                               AND result IS NOT NULL AND id NOT IN
+                               (SELECT track FROM reported WHERE request=?) ORDER BY id""",
+                              (key, key)).fetchall()
+            title = "finished" if done == total else "progress"
+            details = [r["url"] or f"{r['video']}: {r['reason']}" for r in rows]
+            if any(not r["url"] for r in rows):
+                details.append("We’ll look into the unsuccessful requests.")
+            reply(db, item, str(done),
+                  f"Playlist {item['source']} {title} ({done}/{total})\n" + "\n".join(details))
+            db.execute("""INSERT OR IGNORE INTO reported SELECT id,request FROM tracks
+                          WHERE request=? AND result IS NOT NULL""", (key,))
+
+
+def retry_failed(db, video):
+    with db:
+        if db.execute("""SELECT 1 FROM tracks t JOIN requests r ON r.id=t.request
+                       WHERE t.video=? AND t.result IS NULL AND r.phase='ready'""", (video,)).fetchone():
+            return
+        latest = db.execute("SELECT result FROM tracks WHERE video=? AND result IS NOT NULL ORDER BY id DESC LIMIT 1",
+                            (video,)).fetchone()
+        if latest and latest[0] == "completed":
+            return
+        key = f"retry:{video}:{time.time_ns()}"
+        submit(db, key, "", "operator", video, retry=True)
+        row = db.execute("SELECT * FROM requests WHERE comment=?", (key,)).fetchone()
+        page(db, row, [video])

@@ -1,0 +1,223 @@
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import backlog as b
+import playlist_worker as w
+
+
+def comment(key, text, author):
+    date = (datetime.now(timezone.utc) - timedelta(seconds=10)).isoformat()
+    return {"id": key, "snippet": {"textOriginal": text, "authorChannelId": {"value": author},
+                                   "publishedAt": date}}
+
+
+class FakeAPI:
+    def __init__(self, videos):
+        self.videos = videos
+        self.inputs = []
+        self.likes = []
+        self.sent = []
+        self.pages = []
+        self.failed = []
+        self.crash = False
+
+    def request(self, method, url, params, **kw):
+        resource = url.split("/")[-1]
+        payload = kw.get("json", {})
+        data = {}
+        code = 200
+        if resource == "channels":
+            data["items"] = [{"id": "owner", "snippet": {"title": "test"}}]
+        elif resource == "commentThreads":
+            data["items"] = [{"snippet": {"videoId": "channelSong", "topLevelComment": entry,
+                                          "totalReplyCount": 0}} for entry in self.inputs]
+        elif resource == "comments":
+            if method == "GET":
+                data["items"] = [comment(str(i), body, "owner") for i, (p, body) in
+                                 enumerate(self.sent) if p == params["parentId"]]
+            elif method == "PUT":
+                self.likes.append(payload["id"])
+            elif method == "POST":
+                snippet = payload["snippet"]
+                self.sent.append((snippet["parentId"], snippet["textOriginal"]))
+                if self.crash:
+                    raise OSError("response lost")
+        elif resource == "videos":
+            data["items"] = [{"id": v, "snippet": {"channelId": "owner"},
+                              "processingDetails": {"processingStatus": "succeeded"},
+                              "status": {"privacyStatus": "public", "uploadStatus": "processed"}}
+                             for v in params["id"].split(",")]
+        elif resource == "playlists":
+            assert params["id"] in {"PLfixture", "failure"}
+            data["items"] = [{"id": params["id"], "status": {"privacyStatus": "public"},
+                              "snippet": {"channelId": "owner"}}]
+        elif resource == "playlistItems" and params.get("playlistId") == "PLfixture":
+            assert method == "GET"
+            i = int(params.get("pageToken", 0))
+            self.pages.append(i)
+            data["items"] = [{"contentDetails": {"videoId": v}} for v in self.videos[i:i+50]]
+            if i+50 < len(self.videos):
+                data["nextPageToken"] = str(i+50)
+        elif resource == "playlistItems" and method == "GET":
+            assert params["playlistId"] == "failure"
+            data["items"] = [{"id": v, "contentDetails": {"videoId": v}} for v in self.failed]
+        elif resource == "playlistItems" and method == "POST":
+            assert payload["snippet"]["playlistId"] == "failure"
+            data["id"] = payload["snippet"]["resourceId"]["videoId"]
+            self.failed.append(data["id"])
+        elif resource == "playlistItems" and method == "DELETE":
+            self.failed.remove(params["id"])
+            code = 204
+        else:
+            raise AssertionError((method, resource))
+        return SimpleNamespace(status_code=code, json=lambda: data)
+
+
+class BacklogTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.config = dict(channel="owner", failed="failure", requests="requests", queue="queue",
+                           completed="completed", flagged="flagged")
+        self.ids = [str(i).zfill(11) for i in range(260)]
+        self.api = FakeAPI(self.ids)
+        self.api.inputs = [comment("a", "https://music.youtube.com/playlist?list=PLfixture", "one")]
+        self.calls = []
+        self.uploads = 0
+        self.day = 0
+        for obj, name, fake in [
+            (w.batch, "JOBS", self.root), (w.batch, "process", self.process),
+            (w.housekeeping, "ready", lambda root: True),
+            (w, "recent_uploads", lambda c: self.uploads),
+            (b.Meter, "day", lambda meter: str(self.day))
+        ]:
+            handle = patch.object(obj, name, fake)
+            handle.start()
+            self.addCleanup(handle.stop)
+
+    def process(self, v, *args):
+        self.calls.append(v)
+        self.uploads += 1
+        return {"url": "https://youtu.be/" + v}
+
+    def db(self):
+        return closing(b.open_db(self.root, "owner"))
+
+    def cycle(self):
+        w.run_cycle(self.api, self.config, {})
+
+    def test_large_list_and_fairness(self):
+        self.api.videos = self.ids + [self.ids[0]]
+        self.cycle()
+        self.api.inputs.append(comment("b", "https://youtu.be/otherSong01", "two"))
+        self.cycle()
+        self.assertEqual(self.calls[3], "otherSong01")
+        for _ in range(16):
+            self.cycle()
+        self.assertEqual(len(self.calls), 50)
+        self.cycle()
+        self.assertEqual(len(self.calls), 50)
+        for _ in range(5):
+            self.day += 1
+            self.uploads = 0
+            for _ in range(17):
+                self.cycle()
+        self.assertEqual([v for v in self.calls if v != "otherSong01"], self.ids)
+        self.assertEqual(self.api.pages, [0, 50, 100, 150, 200, 250])
+        self.assertEqual(self.api.likes, ["a", "b"])
+        replies = [msg for parent, msg in self.api.sent if parent == "a"]
+        self.assertEqual(len(replies), 12)
+        self.assertIn("260 unique", replies[0])
+        self.assertIn("260/260", replies[-1])
+        self.assertEqual(sum(msg.count("https://youtu.be/") for msg in replies), 260)
+        self.assertTrue(any(p == "b" and "otherSong01" in msg for p, msg in self.api.sent))
+
+    def test_resume_partial_snapshot(self):
+        with self.db() as db:
+            with db:
+                b.submit(db, "a", "a", "one", "PLfixture", True)
+            with self.assertRaises(b.BudgetReached):
+                w.expand(w.AccountedSession(self.api, b.Meter(db, 3)), db, self.config)
+            self.assertEqual(db.execute("SELECT count(*) FROM tracks").fetchone()[0], 100)
+            self.assertIsNone(b.next_track(db, 0))
+        self.cycle()
+        self.assertEqual(self.api.pages, [0, 50, 100, 150, 200, 250])
+        self.assertEqual(len(self.calls), 3)
+
+    def test_ordinary_request_quota_and_restart(self):
+        self.api.inputs = [comment("b", "youtube.com/watch?v=otherSong01&list=PLfixture", "two")]
+        self.config["daily_units"] = 1610
+        self.cycle()
+        self.assertFalse(self.calls or self.api.likes or self.api.pages)
+        self.day += 1
+        self.config["daily_units"] = 8500
+        self.api.crash = True
+        with self.assertRaises(OSError):
+            self.cycle()
+        self.api.crash = False
+        self.cycle()
+        self.assertEqual(self.calls, ["otherSong01"])
+        self.assertEqual(len(self.api.sent), 1)
+
+    def test_failed_retry(self):
+        self.api.inputs = [comment("b", "youtu.be/otherSong01", "two")]
+        with patch.object(w.batch, "process", side_effect=w.batch.LyricsNeeded("test")):
+            self.cycle()
+        self.assertEqual(self.api.failed, ["otherSong01"])
+        with self.db() as db:
+            b.retry_failed(db, "otherSong01")
+            b.retry_failed(db, "otherSong01")
+        self.cycle()
+        self.assertEqual(self.calls, ["otherSong01"])
+        self.assertEqual(self.api.failed, [])
+
+    def test_links(self):
+        text = ("youtube.com/playlist?list=RD123 music.youtube.com/playlist?list=UL123 "
+                "https://example.org/playlist?list=PLbad youtube.com/playlist?list=PLfixture "
+                "https://m.youtube.com/watch?v=otherSong01&list=PLfixture")
+        self.assertEqual(list(w.request_links(text)), [("PLfixture", True), ("otherSong01", False)])
+
+
+    def test_1051_and_transient_error(self):
+        self.api.videos = [str(i).zfill(11) for i in range(1051)]
+        self.cycle()
+        self.cycle()
+        self.assertEqual(len(self.api.pages), 20)
+        self.assertFalse(self.calls or self.api.likes)
+        with patch.object(w.batch, "process", side_effect=ValueError("provider offline")) as proc:
+            self.cycle()
+            proc.assert_called_once()
+        self.assertEqual(len(self.api.pages), 22)
+        self.assertEqual(len(self.api.sent), 1)
+        self.cycle()
+        self.assertEqual(self.calls[0], self.ids[1])
+        with self.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM tracks").fetchone()[0], 1051)
+            self.assertIsNone(db.execute("SELECT result FROM tracks WHERE video=?", (self.ids[0],)).fetchone()[0])
+
+    def test_quota_403(self):
+        error = SimpleNamespace(status_code=403, text="quotaExceeded")
+        with patch.object(self.api, "request", return_value=error) as http:
+            self.cycle()
+            self.cycle()
+            self.assertEqual(http.call_count, 1)
+        self.assertFalse(self.calls)
+        self.day += 1
+        self.cycle()
+        self.assertEqual(len(self.calls), 3)
+
+    def test_large_ordinary_burst(self):
+        self.api.inputs = [comment("bulk", " ".join("https://youtu.be/" + v for v in self.ids[:101]), "a")]
+        self.uploads = 50
+        for _ in range(3):
+            self.cycle()
+        with self.db() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM tracks").fetchone()[0], 101)
+        self.assertEqual(self.api.likes, ["bulk"])
+        self.assertFalse(self.calls or self.api.pages)

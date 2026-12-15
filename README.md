@@ -142,26 +142,47 @@ Use a song URL to replace one track, or a playlist URL to check every track in i
 
 With `--replace-upload`, the batch compares the rendered MP4 with the previous upload receipt. When it changes, the batch uploads the replacement, verifies processing and visibility, and deletes the previous video recorded for that song and channel. Without the flag, a completed song returns its saved link even after renderer or input changes. Resume an interrupted replacement with the same command.
 
-## Local playlist worker
+## Comment worker and internal backlog
 
-At the start of each run, the worker reads new published comments and replies on channel videos. Each comment can add a song request even if the same song was requested before. The worker adds the links to Requests before moving songs to Queue, where the batch can reuse a prior upload. It saves the scan position and successful submissions locally so retries can resume. The first scan looks back five minutes.
+Run the scheduler on exactly one machine. The worker polls published comments and replies
+on the channel, skips its own posts and records each distinct source link per comment.
+A watch URL with a list parameter requests just the video. An explicit YouTube or YouTube
+Music playlist URL requests its accessible songs. Generated RD and UL mixes are ignored.
+User playlists are read as sources only. Failed is the only managed YouTube playlist.
+Old workflow IDs in previous configs are only used to reject self-referential submissions.
 
-The worker likes the source comment after accepting an eligible request. After YouTube confirms processing and the song reaches Completed, it replies with the karaoke link. If the song moves to Failed, it sends a short explanation. A source over 10 minutes receives a length rejection reply while it remains in Queue. Requests from replies receive their updates in the enclosing top-level thread. The worker saves pending feedback locally and ignores its own comments during intake.
+The SQLite file at `work/playlist-jobs/backlog-CHANNEL.sqlite3` holds the comment cursor,
+requests, playlist snapshots, results, sweep flags, feedback outbox and quota estimates.
+Back it up with the upload receipts. On first run the worker resumes from the old comment
+checkpoint. Drain legacy queues before switching since their contents are not polled.
+A scan uses a two-minute overlap with unique submission keys. Each poll admits up to
+50 ordinary links and ten 50-item playlist pages. Unfinished imports resume on the
+next poll. A completed snapshot is stable even if its source changes later.
 
-Source videos longer than 10 minutes stay in Queue. The worker logs the duration rejection and continues with the next track.
+Playlist requests get an acknowledgment with the unique song count and grouped results
+every 25 outcomes and at completion. Single songs receive individual results. One like
+is scheduled per accepted comment. Replies target the enclosing top-level thread.
+The worker rotates among requesting authors and processes up to three tracks per run.
+Oversize songs are recorded as too_long and skipped. Temporary errors stop processing
+for that run and defer the affected track for five minutes. The worker never enables
+replacement uploads. Confirmed recordings reuse existing receipts.
 
-KTV Maker allows 50 uploads per channel in a rolling 24-hour window. The worker checks the local upload records before starting each Queue track. At the limit, it ends Queue processing for that run and leaves remaining tracks queued. Uploads through the KTV Maker CLI count toward the same limit.
+The upload cap stays at 50 per rolling 24 hours, including CLI uploads. Both ordinary
+and playlist intake share an estimated 8,500-unit daily worker budget with 1,600 units
+reserved for polling. Reads cost one unit, playlist edits and comment writes cost 50.
+Upload initiation uses the separate YouTube upload allowance. Charges persist before
+requests and reset at Pacific midnight. Actual project use may include other clients.
+Quota errors pause further API work until reset. On Windows install `tzdata` in the venv.
 
-Authorize playlist management on the KTV channel with `upload.py auth --channel CHANNEL_ID --renew --manage`. Save a local JSON config under `work` with the channel, four distinct workflow playlist IDs, and optional paths for the per-song options file and alignment models. Set `flagged` to an additional playlist owned by the channel to collect source videos with unresolved timing flags. Those videos still move through the normal Completed or Failed workflow.
+Authorize the KTV channel with `upload.py auth --channel CHANNEL_ID --renew --manage`.
+Save the worker configuration under work.
 
 ```json
 {
   "channel": "YOUR_YOUTUBE_CHANNEL_ID",
-  "requests": "REQUESTS_PLAYLIST_ID",
-  "queue": "QUEUE_PLAYLIST_ID",
-  "completed": "COMPLETED_PLAYLIST_ID",
   "failed": "FAILED_PLAYLIST_ID",
-  "flagged": "FLAGGED_PLAYLIST_ID",
+  "daily_units": 8500,
+  "poll_reserve": 1600,
   "options": "work/playlist-worker-options.json",
   "nextfire": "work/models/nextfire",
   "chinese_model": "work/models/mms-fa/model.pt"
@@ -188,14 +209,21 @@ Install the provided user units and enable lingering for the worker account to r
 
 ```sh
 mkdir -p ~/.config/systemd/user
-install -m 644 deploy/ktv-worker.service deploy/ktv-worker.timer ~/.config/systemd/user/
+install -m 644 deploy/ktv-*.service deploy/ktv-*.timer ~/.config/systemd/user/
 sudo loginctl enable-linger "$(id -un)"
 systemctl --user daemon-reload
-systemctl --user enable --now ktv-worker.timer
+systemctl --user enable --now ktv-worker.timer ktv-health.timer
 journalctl --user -u ktv-worker.service
 ```
 
-Requests are added to Queue before they are removed from Requests. After YouTube confirms a successful upload and processing, the worker adds the source song to Completed before removing it from Queue. If timed lyric lookup and OCR are exhausted, the worker adds the source song to Failed before removing it from Queue and continues with the next song. To retry it, supply a timed lyrics file or candidate in the options file and move the song back to Queue. A temporary processing or playlist transfer error ends the current run and leaves pending Queue entries for the next run. The worker reuses existing uploads and never enables the replacement flag.
+Use these commands from the deployed checkout. Status does not call YouTube.
+After fixing a failed song, enqueue it once with its source ID. A confirmed success
+removes the corresponding entry from Failed. An unsuccessful retry stays in Failed.
+
+```sh
+.venv/bin/python playlist_worker.py --config work/playlist-worker.json --status
+.venv/bin/python playlist_worker.py --config work/playlist-worker.json --retry-failed VIDEO_ID
+```
 
 ## Pipeline design
 
