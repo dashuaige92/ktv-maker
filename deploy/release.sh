@@ -35,6 +35,7 @@ flock -u 7
 flock -u 9
 systemctl --user enable ktv-monitor.service
 systemctl --user restart ktv-monitor.service
+systemctl --user enable --now ktv-ops.timer
 systemctl --user enable --now ktv-intake.timer
 systemctl --user is-active ktv-intake.timer
 systemctl --user enable --now ktv-health.timer

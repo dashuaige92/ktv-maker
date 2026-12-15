@@ -1,0 +1,10 @@
+[Unit]
+Description=Publish sanitized KTV incidents
+ConditionPathExists=%h/ktv-ops/.git
+
+[Service]
+WorkingDirectory=%h/ktv-maker
+Type=oneshot
+ExecStart=%h/ktv-maker/.venv/bin/python incidents.py
+UMask=0077
+NoNewPrivileges=yes
