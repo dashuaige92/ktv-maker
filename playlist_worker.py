@@ -20,6 +20,7 @@ from google.oauth2.credentials import Credentials
 from requests import RequestException
 
 import batch
+import housekeeping
 from lookup import youtube_id
 from upload import (DAILY_UPLOAD_LIMIT, DEFAULT_VISIBILITY, MANAGE_SCOPE, TOKEN_FILE,
                     UPLOAD_LIMIT_MESSAGE, api_diagnostic, owned_video, recent_uploads, save_json,
@@ -298,6 +299,8 @@ def run_cycle(session, config, options):
     flagged = None
     for video, items in queue.items():
         try:
+            if not housekeeping.ready(batch.JOBS.parent):
+                break
             if recent_uploads(channel) >= DAILY_UPLOAD_LIMIT:
                 LOG.info("%s. Ending Queue processing for this run.", UPLOAD_LIMIT_MESSAGE)
                 break
@@ -332,6 +335,10 @@ def run_cycle(session, config, options):
                     persist()
                 move_entries(session, video, items, completed_id, completed)
                 pending.discard(video)
+                try:
+                    housekeeping.confirm(job, channel, record)
+                except OSError as error:
+                    LOG.warning("Could not mark completed media for cleanup: %s", error)
             LOG.info("Completed %s: %s", video, record["url"])
         except batch.TrackTooLong as error:
             LOG.warning("Queue track %s remains pending: %s", video, error)
@@ -379,6 +386,7 @@ def run_worker(config_path, parser):
             raise ValueError("Options must map video IDs to JSON objects")
         batch.JOBS.mkdir(parents=True, exist_ok=True)
         with FileLock(str(batch.JOBS / "playlist-worker.lock"), timeout=0):
+            housekeeping.prune(batch.JOBS.parent, apply=True)
             credentials = Credentials.from_authorized_user_file(str(TOKEN_FILE))
             if MANAGE_SCOPE not in (credentials.scopes or ()):
                 raise ValueError("Run upload.py auth --renew --manage to authorize playlist changes")

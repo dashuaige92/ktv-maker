@@ -232,3 +232,12 @@ git, ffmpeg, fonts-noto-cjk, libgl1 and libglib2.0-0t64. Create the venv there.
 Install the tested ARM dependencies with
 `.venv/bin/pip install --extra-index-url https://download.pytorch.org/whl/cpu -r deploy/requirements-arm64.txt`.
 Restore private state and models as described above before enabling the timer.
+
+## Storage housekeeping
+
+Each worker run prunes confirmed karaoke MP4 and OCR source copies after seven days,
+or one day below 8 GiB free. Only files matching the processed receipt and saved
+hashes qualify. Keep paid stems, source audio, lyrics, models, upload receipts,
+drafts and failure history. Historical uploads without confirmation markers stay
+untouched. Below 4 GiB free the worker pauses new Queue jobs before paid work.
+Run `python housekeeping.py` for a dry run or add `--apply` for the same cleanup.
