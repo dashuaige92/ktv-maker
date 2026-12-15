@@ -207,7 +207,10 @@ def main():
             logging.info(relay(path, remote, args.thread, now,
                                lambda *a: dispatch(*a, server=args.server)))
             flush_reports(args.thread)
-            sync_meter(args.server)
+            try:
+                sync_meter(args.server)
+            except (OSError, subprocess.SubprocessError):
+                logging.warning("Weekly dashboard snapshot pending. Will retry next check.")
     except QuotaPaused as exc:
         logging.warning("Paused debugger: %s", exc)
     except Exception:

@@ -81,7 +81,8 @@ def main():
         raise
     fixes = read(ROOT / "resolutions.json")
     for v in selected:
-        fixes[v] = result[:500]
+        if not result.startswith("Verified Oracle release"):
+            fixes[v] = result[:500]
     save_json(ROOT / "resolutions.json", json.dumps(fixes))
     state.setdefault("done", {}).update(selected)
     save_json(STATE, json.dumps(state))

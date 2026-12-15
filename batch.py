@@ -126,6 +126,7 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
             metadata.pop("candidates", None)
         metadata.update({key: override[key] for key in ("title", "artist") if key in override})
     title, artist = metadata["title"], metadata["artist"]
+    print(f"KTV_TITLE {video_id} " + " ".join(title.split())[:180], flush=True)
     backing = None
     model = whisper_model(args)
 

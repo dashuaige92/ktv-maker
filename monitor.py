@@ -38,7 +38,9 @@ def observe(log, t, pid, msg):
     video = log["current"][1]
     run = runs[video][-1]
     name, _, step = msg.rpartition(": ")
-    if step in STAGES:
+    if msg.startswith("KTV_TITLE " + video + " "):
+        run["title"] = msg.split(" ", 2)[2][:180]
+    elif step in STAGES:
         run["title"] = name[:180]
         run["stages"].append([STAGES[step], t])
     elif msg.startswith(video + ": extracting onscreen lyric timing"):

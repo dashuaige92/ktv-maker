@@ -38,3 +38,10 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(first, second)
             self.assertIn("--after-cursor=2", cmd.call_args.args[0])
             self.assertEqual(second["runs"]["abcdefghijk"][0]["stages"][-1][0], "Alignment")
+
+    def test_title_preserved_on_failure(self):
+        log = {}
+        observe(log, 1, "4", "abcdefghijk: checking audio and lyrics")
+        observe(log, 2, "4", "KTV_TITLE abcdefghijk Example")
+        observe(log, 3, "4", "Moved abcdefghijk to Failed")
+        self.assertEqual(log["runs"]["abcdefghijk"][0]["title"], "Example")

@@ -7,6 +7,7 @@ import subprocess
 from contextlib import closing
 from filelock import FileLock
 import backlog
+from upload import save_json
 
 JOBS = Path("work/playlist-jobs")
 
@@ -62,6 +63,23 @@ def inspect(db, video):
     return detail
 
 
+def record_resolution(sha, queued):
+    if not queued:
+        return
+    changes = subprocess.check_output(["git", "show", "--format=", "--name-only", sha], text=True)
+    names = [n for n in changes.splitlines() if re.fullmatch(r"[a-z_]+\.py", n)]
+    diff = subprocess.check_output(["git", "show", "--format=", "--unified=0", sha, "--", "tests"],
+                                   text=True, errors="replace")
+    tests = re.findall(r"^\+ +def test_([a-z0-9_]+)\(", diff, re.M)
+    message = f"{sha[:7]} - Updated {', '.join(names)} and requeued after deployment."
+    if tests:
+        message += " Regression checks included " + ", ".join(t.replace("_", " ") for t in tests[:4]) + "."
+    path = Path("work/resolutions.json")
+    history = json.loads(path.read_text()) if path.exists() else {}
+    history.update(dict.fromkeys(queued, message))
+    save_json(path, json.dumps(history))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("sha")
@@ -80,7 +98,9 @@ def main():
                 raise RuntimeError("Deployment changed")
             subprocess.run(["git", "diff", "--quiet", "HEAD"], check=True)
             subprocess.run(["systemctl", "--user", "is-active", "--quiet", "ktv-worker.timer"], check=True)
-            print(json.dumps(enqueue(db, {v: int(i) for v, i in items.items()})))
+            queued = enqueue(db, {v: int(i) for v, i in items.items()})
+            record_resolution(args.sha, queued)
+            print(json.dumps(queued))
 
 
 if __name__ == "__main__":
