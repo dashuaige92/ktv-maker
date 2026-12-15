@@ -275,14 +275,28 @@ Run `python housekeeping.py` for a dry run or add `--apply` for the same cleanup
 The independent ktv-health.timer samples the worker journal and local session
 readiness every five minutes. Inspect work/health.json or run
 `journalctl --user -u ktv-health.service`. It records up to 48 state changes
-without copying provider messages. No provider requests are sent. A session
+without copying provider messages. Each check also reads Failed, charging one unit per page to the worker budget. A session
 can look valid locally and still be revoked remotely. Actual provider errors
 are detected from worker runs. The monitor tolerates a two-hour active job
 and flags ten minutes without a completed idle run.
 
-The local hourly debugger reads only this status over a dedicated SSH key
+The Windows incident relay reads only this status over a dedicated SSH key
 restricted on the VM to `restrict,command="/usr/bin/cat /home/ubuntu/ktv-maker/work/health.json"`
 in authorized_keys. Use `python check_cloud.py ubuntu@YOUR_VM` to inspect it.
-Pass --record only when handling notifications. Stale snapshots (>15 minutes)
-and unreachable SSH endpoints raise separate alerts. The Codex inbox check
-requires the local computer online. The Linux timers do not.
+Oracle keeps 256 recent transitions in the snapshot. A failed playlist read preserves
+the previous entries and records an outage. The health poll and Windows check each
+run every five minutes. Allow about ten minutes for delivery while signed in.
+
+Install with PowerShell using
+`./deploy/install-events.ps1 -Server ubuntu@YOUR_VM -Thread YOUR_DEBUGGER_THREAD_UUID`.
+The KTV Maker Incident Relay task uses pythonw and the existing read-only SSH key.
+It invokes the logged-in Codex desktop CLI only for new incidents, removals,
+recoveries or two consecutive unavailable snapshots. The initial batch is a receipt.
+Later batches request scoped remediation. The interactive Windows session must be
+online to receive events. The Linux timers run independently. Keep the hourly
+heartbeat paused and the local media worker disabled.
+
+Inspect `work/codex-events.log`, `work/codex-events.json` and each local
+`work/codex-delivery-*.txt` receipt. Failed deliveries back off 15 minutes.
+The CLI resumes the configured session. It does not create a scheduled Inbox task.
+Disable with `Disable-ScheduledTask -TaskName 'KTV Maker Incident Relay'`.

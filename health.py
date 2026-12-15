@@ -116,6 +116,42 @@ def service_health(name, now, free):
                   timer, running, values["Result"], free, now)
 
 
+def failed_items():
+    """Read only Failed. Count the request against the shared daily budget."""
+    import hashlib
+    from contextlib import closing
+    import backlog
+    import playlist_worker as worker
+
+    config = json.loads((ROOT / "work/playlist-worker.json").read_text(encoding="utf-8-sig"))
+    with closing(backlog.open_db(worker.batch.JOBS, config["channel"])) as db:
+        meter = backlog.Meter(db, config.get("daily_units", 8500))
+        credentials = worker.Credentials.from_authorized_user_file(str(TOKEN_FILE))
+        with worker.AuthorizedSession(credentials) as session:
+            entries = worker.playlist_entries(worker.AccountedSession(session, meter), config["failed"])
+    return {hashlib.sha256(item.encode()).hexdigest(): video
+            for video, items in entries.items() for item in items}
+
+
+def publish_events(previous, state, failed):
+    """Retain transitions for PCs that were asleep. Never expose journal text."""
+    if failed is None:
+        failed = previous.get("failed", {})
+    state["failed"] = failed
+    events = previous.get("events", [])
+    serial = previous.get("serial", 0)
+    for group in ("failed", "active"):
+        before = previous.get(group, {})
+        current = state[group]
+        for key in sorted(set(before) | set(current)):
+            if key in current and current[key] == before.get(key):
+                continue
+            serial += 1
+            value = current.get(key, before.get(key)) if group == "failed" else key
+            events.append([serial, group, key in current, value])
+    state.update(serial=serial, events=events[-256:])
+
+
 def main():
     now = int(time.time())
     free = shutil.disk_usage(ROOT).free / 1024**3
@@ -124,7 +160,14 @@ def main():
     issues.update("comment intake: " + reason for reason in intake if not reason.startswith("disk "))
     issues.update(session_checks())
     previous = json.loads(STATUS.read_text()) if STATUS.is_file() else {}
+    try:
+        failed = failed_items()
+    except Exception as exc:
+        print("Failed playlist unavailable:", type(exc).__name__)
+        issues.add("Failed playlist check unavailable")
+        failed = None
     state = snapshot(previous, issues, now, last, free)
+    publish_events(previous, state, failed)
     state["last_intake"] = last_intake
     save_json(STATUS, json.dumps(state))
     print("KTV health:", sorted(issues) or "healthy", "free GiB:", state["free_gib"])

@@ -9,24 +9,29 @@ from filelock import FileLock
 from upload import save_json
 
 
-def check(server, identity, hosts, now):
+def fetch(server, identity, hosts, now):
     try:
         output = subprocess.check_output([
             "ssh", "-T", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
             "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={hosts}",
             "-o", "ConnectTimeout=10", "-i", str(identity), "--", server, "status"
-        ], timeout=20, stderr=subprocess.DEVNULL)
+        ], timeout=20, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
-        return {"cloud health endpoint unreachable": 0}
+        return {"error": "cloud health endpoint unreachable"}
     try:
         state = json.loads(output)
         if abs(now - state["checked_at"]) > 900:
-            return {"cloud monitor stale": 0}
+            return {"error": "cloud monitor stale"}
         if isinstance(state["active"], dict):
-            return state["active"]
+            return state
     except (ValueError, TypeError, KeyError):
         pass
-    return {"cloud monitor status unreadable": 0}
+    return {"error": "cloud monitor status unreadable"}
+
+
+def check(server, identity, hosts, now):
+    state = fetch(server, identity, hosts, now)
+    return {state["error"]: 0} if "error" in state else state["active"]
 
 
 def changes(previous, active):
