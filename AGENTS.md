@@ -7,3 +7,5 @@
 - Check the existing job identity and stage state before making calls that spend credits or publishing a video. Exercise live integrations only when authorized for the task.
 
 Once a GitHub remote is available, use issues for each milestone. A coordinator can assign ready issues to workers, using issue ownership and per-issue branches to avoid duplicate work. Workers can return changes via draft PRs. Standing issue monitoring needs a configured trigger and connected GitHub access.
+
+When the user accepts local changes, review and stage only the intended files, run the relevant checks, commit, fast-forward GitHub main and deploy that exact commit to Oracle without a second approval. Use deploy/publish.ps1 or the equivalent Git and SSH steps in README.md. Verify the timer and a subsequent cycle. Never run the Windows scheduler alongside the cloud worker.

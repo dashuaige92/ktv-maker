@@ -215,3 +215,20 @@ The local batch uses a file lock per song and saves receipts by destination chan
 2. Add the job store, link and playlist intake, and resumable stem separation.
 3. Add lyric lookup and a review path for wrong or incomplete timings.
 4. Add optional YouTube OAuth upload and verify recovery from an interrupted upload.
+
+## Publish an accepted build
+
+On Windows use PowerShell 7.4+ and stage only reviewed files. Run
+`./deploy/publish.ps1 -Message "Describe the change" -Server ubuntu@YOUR_VM`.
+Supply the SSH key and pinned host file via -Identity and -KnownHosts if needed.
+The release runs checks, publishes to main and invokes `bash deploy/release.sh COMMIT_SHA`
+in the existing VM checkout. Rerun with a clean tree to retry an interrupted release.
+The VM checks the staged revision before fast-forwarding under the worker lock.
+Check the next run with `journalctl --user -u ktv-worker.service -n 15`.
+For rollback, revert the offending commit locally and publish the reviewed revert.
+
+For a fresh Ubuntu 24.04 ARM64 host, clone main at ~/ktv-maker. Install python3-venv,
+git, ffmpeg, fonts-noto-cjk, libgl1 and libglib2.0-0t64. Create the venv there.
+Install the tested ARM dependencies with
+`.venv/bin/pip install --extra-index-url https://download.pytorch.org/whl/cpu -r deploy/requirements-arm64.txt`.
+Restore private state and models as described above before enabling the timer.
