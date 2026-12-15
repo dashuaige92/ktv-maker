@@ -125,7 +125,7 @@ def snapshot():
     return dict(at=time.time(), health=health.get("checked_at", 0), alerts=list(health.get("active", {})),
                 free=health.get("free_gib"), songs=list(songs.values()), collecting=collecting,
                 uploads=recent_uploads(channel), units=remaining, limit=meter.limit, failed=len(failed),
-                debugger=read(ROOT / "debug-status.json"), revision=subprocess.check_output(
+                week=read(ROOT / "week.json"), debugger=read(ROOT / "debug-status.json"), revision=subprocess.check_output(
                     ["git", "rev-parse", "--short", "HEAD"], text=True).strip())
 
 

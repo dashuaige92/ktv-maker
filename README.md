@@ -319,3 +319,23 @@ The monitor reads the backlog in read-only mode, polls local receipts and stores
 boundaries from the worker journal. Historical runs use the available log markers.
 Run time ends at upload handoff or failure and excludes queue and confirmation waits.
 The Failed playlist count includes pending retries until YouTube confirms success.
+
+## Debugger ownership and usage
+
+The Windows incident relay samples the account-wide Codex weekly meter around its
+own model runs. It stops starting turns after 30 measured percentage points, or
+if the meter cannot be read. Concurrent usage, rounding and delayed updates
+affect attribution. This cannot interrupt an active run. Monitoring begins at
+installation. Windows publishes only the numeric snapshot to the private dashboard.
+
+Oracle's ktv-debug.timer starts a supervisor without model calls by default.
+Cloud migration requires disabling the Windows relay, installing the ARM64 Codex
+CLI, and configuring the isolated ktv-debug account with a dedicated API project.
+The account must have no access to the worker home. Run cloud_debug.py --check
+to verify isolation. The supervisor requires a repo-scoped SSH publishing key
+and an explicit work/secrets/cloud-debug.json with api_billing_approved true
+and an integer weekly_runs limit. This limits executions, not API cost.
+Remove the file before returning to Windows. Keep the local media worker disabled.
+The cloud supervisor ignores already-retried failures. Monitor ktv-debug.service
+and the private operations repository. The latter uses its own SSH key, changed
+incident snapshots and a GitHub Actions workflow for issue updates.

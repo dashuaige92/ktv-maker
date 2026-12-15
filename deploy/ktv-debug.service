@@ -1,0 +1,10 @@
+[Unit]
+Description=KTV cloud debugger supervisor
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/ktv-maker
+ExecStart=%h/ktv-maker/.venv/bin/python cloud_debug.py
+TimeoutStartSec=40min
+UMask=0077
+Nice=10

@@ -13,6 +13,7 @@ from uuid import UUID
 
 from filelock import FileLock
 from check_cloud import fetch
+from weekly import guard, QuotaPaused
 from upload import save_json
 
 ROOT = Path(__file__).resolve().parent
@@ -124,12 +125,14 @@ def dispatch(thread, notes, batch, initial, server=None):
 def ask(thread, cwd, prompt, receipt):
     pending = receipt.with_suffix(".pending")
     pending.unlink(missing_ok=True)
-    result = subprocess.run(
-        [str(executable()), "exec", "--sandbox", "workspace-write",
-         *(["resume", str(UUID(thread))] if thread else ["--ephemeral"]),
-         "--output-last-message", str(pending), "-"],
-        input=prompt.encode(), cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-        creationflags=FLAGS, timeout=1800)
+    exe = executable()
+    with guard(WORK / "debug-weekly.json", exe):
+        result = subprocess.run(
+            [str(exe), "exec", "--sandbox", "workspace-write",
+            *(["resume", str(UUID(thread))] if thread else ["--ephemeral"]),
+            "--output-last-message", str(pending), "-"],
+            input=prompt.encode(), cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            creationflags=FLAGS, timeout=1800)
     if result.returncode or not pending.exists() or not pending.stat().st_size:
         # Do not persist raw Codex tool output, contact data or provider responses.
         errors = result.stderr.lower()
@@ -169,6 +172,23 @@ def relay(path, remote, thread, now, send=dispatch):
     return f"cursor {state.get('serial')}, {len(notes)} changes, {state['misses']} misses"
 
 
+def sync_meter(server):
+    path = WORK / "debug-weekly.json"
+    if not path.exists():
+        return
+    week = json.loads(path.read_text())
+    marker = WORK / "debug-weekly.synced"
+    fields = [str(int(week[k])) for k in ("account", "charged", "reset")]
+    if marker.exists() and marker.read_text() == " ".join(fields):
+        return
+    keys = Path.home() / ".ssh"
+    subprocess.run(["ssh", "-T", "-oBatchMode=yes", "-oIdentitiesOnly=yes",
+                    "-oStrictHostKeyChecking=yes", f"-oUserKnownHostsFile={keys / 'ktv-oracle.pending'}",
+                    "-i", str(keys / "ktv-repair"), "--", server, "meter", *fields],
+                   check=True, timeout=20, creationflags=FLAGS)
+    marker.write_text(" ".join(fields))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("server")
@@ -182,9 +202,14 @@ def main():
             keys = Path.home() / ".ssh"
             now = int(time.time())
             remote = fetch(args.server, keys / "ktv-health", keys / "ktv-oracle.pending", now)
+            if remote.get("cloud_debugger"):
+                return
             logging.info(relay(path, remote, args.thread, now,
                                lambda *a: dispatch(*a, server=args.server)))
             flush_reports(args.thread)
+            sync_meter(args.server)
+    except QuotaPaused as exc:
+        logging.warning("Paused debugger: %s", exc)
     except Exception:
         logging.exception("Delivery check failed")
         raise

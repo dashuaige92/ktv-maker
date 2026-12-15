@@ -169,6 +169,7 @@ def main():
     state = snapshot(previous, issues, now, last, free)
     publish_events(previous, state, failed)
     state["last_intake"] = last_intake
+    state["cloud_debugger"] = (STATUS.parent / "secrets/cloud-debug.json").is_file()
     save_json(STATUS, json.dumps(state))
     print("KTV health:", sorted(issues) or "healthy", "free GiB:", state["free_gib"])
 

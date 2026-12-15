@@ -32,6 +32,10 @@ def oracle(server, sha, ids):
         if not re.fullmatch("[a-zA-Z0-9_-]{11}", video) or type(track) is not int:
             raise ValueError("Invalid retry target")
         pairs.append(f"{video}={track}")
+    if server == "local" and sys.platform == "linux":
+        if sha != "inspect":
+            run(None, "bash", "deploy/release.sh", sha, timeout=480)
+        return json.loads(run(None, sys.executable, "repair_jobs.py", sha, *pairs, timeout=480))
     return json.loads(run(None, "ssh", "-T", "-oBatchMode=yes", "-oIdentitiesOnly=yes",
                           "-oStrictHostKeyChecking=yes", f"-oUserKnownHostsFile={keys / 'ktv-oracle.pending'}",
                           "-i", str(keys / "ktv-repair"), "--", server, sha, *pairs, timeout=480))
@@ -55,6 +59,7 @@ def selection(answer, evidence):
 
 
 def repair(server, work, batch, ids, ask):
+    python = Path(sys.executable).with_name("python.exe") if os.name == "nt" else Path(sys.executable)
     folder = work / ("repair-" + batch)
     folder.mkdir(exist_ok=True)
     repo = folder / "src"
@@ -80,7 +85,7 @@ commands, deployment, git changes to the index, paid calls, or schedule edits. T
 handles tests, commit, push, Oracle deployment and retries after your answer. Only edit
 these pipeline .py modules {sorted(PIPELINE)} and tests/test_*.py. Include regression tests
 using authored fixtures. Preserve validation, limits, upload safeguards and cached stages.
-Do not hardcode video IDs, song-specific fixes or lyrics. Use {Path(sys.executable).with_name('python.exe')}
+Do not hardcode video IDs, song-specific fixes or lyrics. Use {python}
 -X utf8 -m unittest discover -s tests. If the sandbox cannot launch Python, still submit covered IDs for supervisor testing.
 Report links, cause, edits and unresolved items.
 Last line must be plain RETRY followed by space-separated source IDs covered by the tested fix,
@@ -92,13 +97,16 @@ or RETRY NONE if blocked. Do not claim deployment. Live Oracle evidence follows.
         return "No verified repair proposed. See debugger response."
     def git(*args):
         return run(repo, "git", *args)
+    if server == "local" and sys.platform == "linux":
+        git("config", "user.name", "KTV repair supervisor")
+        git("config", "user.email", "ktv-maker@users.noreply.github.com")
     if git("rev-parse", "HEAD") == state["base"]:
         git("add", "-A")
         paths = git("diff", "--cached", "--name-only").splitlines()
         if not allowed(paths) or any((repo / p).is_symlink() or not (repo / p).is_file() for p in paths):
             return "Blocked changes outside tested pipeline scope."
         git("diff", "--cached", "--check")
-        run(repo, str(Path(sys.executable).with_name("python.exe")), "-X", "utf8", "-m", "unittest",
+        run(repo, str(python), "-X", "utf8", "-m", "unittest",
             "discover", "-s", "tests")
         if git("diff", "--name-only") or git("ls-files", "--others", "--exclude-standard"):
             raise RuntimeError("Tests changed repair checkout")
@@ -108,7 +116,12 @@ or RETRY NONE if blocked. Do not claim deployment. Live Oracle evidence follows.
         raise RuntimeError("Unexpected repair checkout")
     if git("ls-remote", REPO, "refs/heads/main").split()[0] not in {state["base"], sha}:
         return "Blocked stale proposal because main advanced. No retry issued."
-    git("push", REPO, "HEAD:main")
+    if server == "local" and sys.platform == "linux":
+        git("config", "core.sshCommand", "ssh -i ~/.ssh/ktv-publish -o IdentitiesOnly=yes "
+            "-o UserKnownHostsFile=~/.ssh/ktv-github.hosts -o StrictHostKeyChecking=yes")
+        git("push", "git@github.com:dashuaige92/ktv-maker.git", "HEAD:main")
+    else:
+        git("push", REPO, "HEAD:main")
     queued = oracle(server, sha, targets)
     logging.info("Verified Oracle %s, newly queued %s", sha, queued)
     outcome = f"Verified Oracle release {sha}. Newly queued {queued}. Stale or already retried attempts skipped."
