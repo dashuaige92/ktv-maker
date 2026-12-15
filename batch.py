@@ -132,7 +132,9 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
     def vocals():
         nonlocal backing
         if backing is None:
+            print(f"KTV_STAGE {video_id} Backing", flush=True)
             backing = split_track(audio, args, keep_lead=True)
+            print(f"KTV_STAGE {video_id} Vocal matching", flush=True)
         return backing.with_name("lead-vocal.flac")
 
     def verify_timing(source):
@@ -399,12 +401,15 @@ def process(video_id, args, override, job):
 
     (job / "sweep-review.json").unlink(missing_ok=True)
     print(f"{video_id}: checking audio and lyrics", flush=True)
+    print(f"KTV_STAGE {video_id} Source", flush=True)
     audio, duration = source_audio(video_id)
     if duration > MAX_TRACK_SECONDS:
         raise TrackTooLong(TRACK_TOO_LONG)
+    print(f"KTV_STAGE {video_id} Lyrics", flush=True)
     title, artist, lyric, backing = timed_lyrics(video_id, audio, duration, args, override, job)
     text = lyric.read_text(encoding="utf-8-sig")
     parse_lrc(text)
+    print(f"KTV_STAGE {video_id} Readings", flush=True)
     if KANA.search(text):
         utaten_url = override.get("utaten_url", "")
         refresh = override.get("refresh_ruby", True)
@@ -433,7 +438,9 @@ def process(video_id, args, override, job):
 
     save_json(job / "sweep-review.json", json.dumps(flags))
     print(f"{title}: rendering", flush=True)
+    print(f"KTV_STAGE {video_id} Artwork", flush=True)
     backdrop = background_options(video_id, title, artist, override, job)
+    print(f"KTV_STAGE {video_id} Render", flush=True)
     video = Path(run(ROOT / "ktv.py", "--audio", backing, "--lyrics", lyric, *backdrop).splitlines()[-1])
     record = {"id": video_id, "title": title, "status": "rendered",
               "video": str(video), "timing": timing}

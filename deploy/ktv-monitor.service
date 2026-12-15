@@ -1,0 +1,13 @@
+[Unit]
+Description=KTV Maker private dashboard
+
+[Service]
+WorkingDirectory=%h/ktv-maker
+ExecStart=%h/ktv-maker/.venv/bin/python -u monitor.py
+Restart=always
+RestartSec=10
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

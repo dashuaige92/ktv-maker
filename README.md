@@ -309,3 +309,13 @@ Inspect `work/codex-events.log`, `work/codex-events.json` and each local
 `work/codex-delivery-*.txt` receipt. Failed deliveries back off 15 minutes.
 The CLI resumes the configured session. It does not create a scheduled Inbox task.
 Disable with `Disable-ScheduledTask -TaskName 'KTV Maker Incident Relay'`.
+
+## Private dashboard
+
+Oracle runs ktv-monitor.service on loopback. Use deploy/dashboard.ps1 -Server ubuntu@YOUR_VM
+to forward it to http://127.0.0.1:8765 with the dedicated ktv-dashboard SSH key.
+Restrict that key to the loopback port with permitopen and deny shell commands.
+The monitor reads the backlog in read-only mode, polls local receipts and stores stage
+boundaries from the worker journal. Historical runs use the available log markers.
+Run time ends at upload handoff or failure and excludes queue and confirmation waits.
+The Failed playlist count includes pending retries until YouTube confirms success.
