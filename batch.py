@@ -117,6 +117,22 @@ def whisper_model(args):
     return weights.parent if weights else None
 
 
+def reference_lines(title, artist, url, candidates, duration):
+    result = lyric_lines(title, artist, url)
+    if url or result[0]:
+        return result
+    # A localized credit can differ from the English Topic channel. Require a
+    # unique catalog credit and still check the resulting lyrics against audio.
+    credits = {entry["artistName"] for entry in candidates if entry.get("artistName")
+               and credit_key(entry.get("trackName") or "") == credit_key(title)
+               and abs((entry.get("duration") or 0) - duration) <= 2}
+    if len(credits) == 1:
+        alternate = credits.pop()
+        if credit_key(alternate) != credit_key(artist or ""):
+            return lyric_lines(title, alternate)
+    return result
+
+
 def timed_lyrics(video_id, audio, duration, args, override, job):
     if all(override.get(key) for key in ("title", "artist")):
         metadata = {key: override[key] for key in ("title", "artist")}
@@ -196,11 +212,16 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
             lyric = estimate(lines, "provided")
             if lyric:
                 return title, artist or "", lyric, backing
+        tried = set()
         for entry in candidates[:3]:
-            lyric = estimate(plain_lines(entry.get("plainLyrics") or ""), "LRCLIB")
+            plain = entry.get("plainLyrics") or ""
+            if plain in tried:
+                continue
+            tried.add(plain)
+            lyric = estimate(plain_lines(plain), "LRCLIB")
             if lyric:
                 return title, artist or entry.get("artistName") or "", lyric, backing
-        lines, credited, url = lyric_lines(title, artist, override.get("utaten_url", ""))
+        lines, credited, url = reference_lines(title, artist, override.get("utaten_url", ""), candidates, duration)
         lyric = estimate(lines, "UtaTen")
         if lyric:
             print(f"{video_id}: lyric text from {url}", flush=True)
@@ -225,8 +246,13 @@ def matched_lyrics(candidates, artist, duration, candidate, lyric, verify_timing
                 raise
             candidates = []
     timed = [entry for entry in candidates if entry.get("syncedLyrics")]
+    checked = set()
     for entry in timed[:3]:
         synced = entry.get("syncedLyrics")
+        key = (synced, entry.get("duration"))
+        if key in checked:
+            continue
+        checked.add(key)
         try:
             parse_lrc(synced)
         except ValueError:

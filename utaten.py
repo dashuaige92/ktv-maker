@@ -126,6 +126,14 @@ def validated_url(url):
     return BASE + parts.path
 
 
+def same_title(heading, title):
+    name = unescape(heading).strip()
+    if normalized(name) == normalized(title):
+        return True
+    base = re.split(r"\s+(?:feat\.|featuring\b|ft\.)\s*", name, maxsplit=1, flags=re.I)[0]
+    return bool(normalized(base)) and normalized(base) == normalized(title)
+
+
 def lyric_lines(title, artist, url=""):
     if url:
         urls = [validated_url(url)]
@@ -140,7 +148,7 @@ def lyric_lines(title, artist, url=""):
         if not (heading and credit and lyric):
             continue
         credited = unescape(TAG.sub("", credit[1])).strip()
-        if not url and (normalized(unescape(heading[1])) != normalized(title)
+        if not url and (not same_title(heading[1], title)
                         or (artist and normalized(credited) != normalized(artist))):
             continue
         body = READING.sub(lambda match: match[1], lyric[1])
