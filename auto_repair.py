@@ -10,7 +10,7 @@ from upload import save_json
 
 REPO = "https://github.com/dashuaige92/ktv-maker.git"
 PIPELINE = set(("lookup utaten batch subtitle_lyrics lyric_ocr lyric_timing align lyric_repeats "
-                "acoustic_repeat artwork ktv furigana").split())
+                "acoustic_repeat artwork ktv furigana interleaved").split())
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 

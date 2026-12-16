@@ -1,4 +1,4 @@
-"""Server-side repair supervisor. Inference requires explicit local API enablement."""
+"""Server-side repair supervisor. Only an explicitly enabled ChatGPT login may run repairs."""
 import hashlib
 import json
 from pathlib import Path
@@ -9,17 +9,27 @@ from auto_repair import allowed, repair
 from monitor import read, ROOT, ID
 from upload import save_json
 import re
+from weekly import guard, QuotaPaused
 
 CONFIG = ROOT / "secrets/cloud-debug.json"
 STATE = ROOT / "cloud-state.json"
 
 
+PREFIX = ["sudo", "-n", "-u", "ktv-debug", "-H", "--", "env", "-i",
+          "HOME=/var/lib/ktv-debug", "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8"]
+CODEX = [*PREFIX, "/usr/local/bin/codex"]
+
+
+def check_login():
+    login = subprocess.run([*CODEX, "login", "status"], cwd="/tmp", capture_output=True, timeout=20)
+    if login.returncode or b"logged in using chatgpt" not in (login.stdout + login.stderr).lower():
+        raise QuotaPaused("Oracle debugger requires a ChatGPT login")
+
+
 def isolated(repo, prompt, check=False):
     source = subprocess.check_output(["git", "archive", "HEAD"], cwd=repo)
     script = Path("isolated_debug.py").read_text()
-    command = ["sudo", "-n", "-u", "ktv-debug", "-H", "--", "env", "-i",
-               "HOME=/var/lib/ktv-debug", "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8"]
-    command += ["/usr/bin/python3", "-I", "-c", script]
+    command = [*PREFIX, "/usr/bin/python3", "-I", "-c", script]
     if check:
         command.append("--check")
     payload = json.dumps(prompt.replace(str(repo), "WORK_FOLDER")).encode()+b"\n"+source
@@ -45,24 +55,29 @@ def main():
     state = read(STATE)
     state["starts"] = [t for t in state.get("starts", []) if t > time.time()-604800]
     config = read(CONFIG)
-    if config.get("api_billing_approved") is not True:
-        return status("Off · no API billing", state)
-    if not 1 <= int(config.get("weekly_runs", 0)) <= 100:
+    if config.get("auth") != "chatgpt" or config.get("api_billing_approved"):
+        return status("Off · subscription not configured", state)
+    if type(config.get("weekly_runs")) is not int or not 1 <= config["weekly_runs"] <= 100:
         return status("Set weekly run limit", state)
     data = read(ROOT / "dashboard.json")
     if time.time()-data.get("at", 0)>90:
         return status("Awaiting fresh data", state)
+    try:
+        check_login()
+    except QuotaPaused as exc:
+        return status(str(exc), state)
     selected = pending(data, state)
     if not selected:
         return status("Ready", state)
-    if len(state["starts"]) >= config["weekly_runs"]:
-        return status("Weekly run limit", state)
     batch = hashlib.sha256(json.dumps(selected, sort_keys=True).encode()).hexdigest()[:16]
     def propose(repo, prompt, receipt):
-        state["starts"].append(time.time())
-        save_json(STATE, json.dumps(state))
-        status("Investigating", state)
-        output = isolated(repo, prompt)
+        if len(state["starts"]) >= config["weekly_runs"]:
+            raise QuotaPaused("Weekly run limit")
+        with guard(ROOT / "week.json", CODEX):
+            state["starts"].append(time.time())
+            save_json(STATE, json.dumps(state))
+            status("Investigating", state)
+            output = isolated(repo, prompt)
         state["usage"] = output.get("usage", {})
         save_json(STATE, json.dumps(state))
         files = output["files"]
@@ -76,6 +91,8 @@ def main():
         save_json(receipt, output["answer"])
     try:
         result = repair("local", ROOT.resolve(), batch, list(selected), propose)
+    except QuotaPaused as exc:
+        return status(str(exc), state)
     except Exception:
         status("Repair blocked", state)
         raise

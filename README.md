@@ -358,19 +358,21 @@ The Failed playlist count includes pending retries until YouTube confirms succes
 
 ## Debugger ownership and usage
 
-The Windows incident relay samples the account-wide Codex weekly meter around its
+The active debugger samples the account-wide Codex weekly meter around its
 own model runs. It stops starting turns after 30 measured percentage points, or
 if the meter cannot be read. Concurrent usage, rounding and delayed updates
 affect attribution. This cannot interrupt an active run. Monitoring begins at
-installation. Windows publishes only the numeric snapshot to the private dashboard.
+installation. The private dashboard shows the numeric snapshot. Translation calls share the account but are outside this debugger guard.
 
 Oracle's ktv-debug.timer starts a supervisor without model calls by default.
-Cloud migration requires disabling the Windows relay, installing the ARM64 Codex
-CLI, and configuring the isolated ktv-debug account with a dedicated API project.
-The account must have no access to the worker home. Run cloud_debug.py --check
-to verify isolation. The supervisor requires a repo-scoped SSH publishing key
-and an explicit work/secrets/cloud-debug.json with api_billing_approved true
-and an integer weekly_runs limit. This limits executions, not API cost.
+Install the Codex CLI and sign in with the same ChatGPT subscription separately
+as the worker and as ktv-debug. Keep their homes and credentials separate.
+Run cloud_debug.py --check to verify the source handoff. Check the isolated
+login and weekly meter before switching over. The supervisor uses a repo-scoped
+SSH publishing key. Set work/secrets/cloud-debug.json to
+`{"auth":"chatgpt","weekly_runs":30}` and disable the Windows incident relay
+at cutover. The rolling run count is an additional guard independent of the
+30 percentage point estimate. API billing configurations are rejected.
 Remove the file before returning to Windows. Keep the local media worker disabled.
 The cloud supervisor ignores already-retried failures. Monitor ktv-debug.service
 and the private operations repository. The latter uses its own SSH key, changed

@@ -18,7 +18,9 @@ def weekly(exe):
         {"id": 1, "method": "account/rateLimits/read", "params": {}}]
     # Keep stdin open while the app server services the account request.
     import threading
-    with subprocess.Popen([exe, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    command = exe if isinstance(exe, list) else [exe]
+    with subprocess.Popen([*command, "app-server"], cwd="/tmp" if isinstance(exe, list) else None,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL, text=True, encoding="utf-8",
                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
         timer = threading.Timer(25, proc.kill)
@@ -53,7 +55,7 @@ def account(state, reset, used):
         state = dict(reset=reset, charged=0)
     if "before" in state:
         state["charged"] += max(0, used-state.pop("before"))
-    state.update(account=used, limit=30)
+    state.update(account=used, limit=30, at=time.time())
     return state
 
 
