@@ -1,3 +1,4 @@
+import shutil
 import argparse
 import json
 from pathlib import Path
@@ -29,7 +30,8 @@ class TestGuides(unittest.TestCase):
         guides = interleaved.Guides({"夜空に星": "Stars in the sky"}, model=None)
         ass = ktv.make_ass(ktv.parse_lrc(SONG), FONT, guides=guides)
         self.assertIn(r"\pos(120,449)", ass)
-        self.assertIn(",774)", ass)
+        self.assertIn(r"\an6\pos(1800,774)", ass)
+        self.assertIn(r"\fs" + str(guides.romaji_size) + r"\fscx", ass)
         self.assertIn(",655)", ass)
         self.assertIn(",980)", ass)
         self.assertIn(r"\t(200,1000,", ass)
@@ -37,6 +39,28 @@ class TestGuides(unittest.TestCase):
         self.assertIn("Stars in the sky\n夜空に星", guides.comment())
         self.assertNotIn("《", guides.comment())
         self.assertIn("datte", guides.rows[1]["romaji"].replace(" ", ""))
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires FFmpeg")
+    def test_rendered_long_guides_fit_both_margins(self):
+        from PIL import Image
+        guides = interleaved.Guides(model=None)
+        line = "Wide road " * 9 + "home"
+        cue = ktv.parse_lrc(f"[00:00.00]{line}\n[00:03.00]")[0]
+        guides.rows = [dict(english=line, segments=[[0, 3000, line]])] * 2
+        ass = ktv.STYLE.format(font="Arial")
+        for index in range(2):
+            ass += "\n".join(guides.events(index, cue, set(), "0:00:00.00", "0:00:03.00", 0)) + "\n"
+        with TemporaryDirectory() as tmp:
+            Path(tmp, "test.ass").write_text(ass, encoding="utf8")
+            pixels = subprocess.check_output(["ffmpeg", "-loglevel", "error", "-f", "lavfi",
+                "-i", "color=black:s=1920x1080", "-vf", "ass=test.ass",
+                "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"], cwd=tmp)
+        image = Image.frombytes("L", (1920, 1080), pixels)
+        for y in (449, 510, 774, 835):
+            left, _, right, _ = image.crop((0, y-20, 1920, y+20)).getbbox()
+            self.assertGreaterEqual(left, 110)
+            self.assertLessEqual(right, 1810)
+            self.assertGreater(right-left, 1530)
 
     def test_repeated_and_wrapped_rows(self):
         line = "青い空を見上げて歩こう" * 2

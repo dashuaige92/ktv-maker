@@ -108,6 +108,17 @@ def sweep_parts(segments, cue, backing):
             cursor += size
 
 
+def ass_size(face):
+    """ASS sizes the ascender + descender, while Pillow sizes the em square."""
+    metrics = face.font_variant(size=2048).getmetrics()
+    return round(face.size * sum(metrics) / 2048, 3)
+
+
+def advance(face, text):
+    # The ASS script uses libass's default unkerned advances.
+    return sum(face.getlength(char) for char in text)
+
+
 class Guides:
     def __init__(self, translations=None, model=MODEL):
         from PIL import ImageFont
@@ -122,6 +133,9 @@ class Guides:
             self.face = ImageFont.truetype("DejaVuSans-Bold.ttf", 64)
             self.english = ImageFont.truetype("DejaVuSans.ttf", 35)
             self.family, self.regular = "DejaVu Sans Bold", "DejaVu Sans"
+
+        self.romaji_size = ass_size(self.face)
+        self.english_size = ass_size(self.english)
 
     def prepare(self, cues):
         self.rows.clear()
@@ -149,21 +163,23 @@ class Guides:
         row = self.rows[index]
         y = 449 + 325 * (index % 2)
         line = "".join(part for _, _, part in row["segments"])
-        scale = min(100, int(166000 / max(1, self.face.getlength(line))))
-        left = round(1800 - self.face.getlength(line) * scale / 100) if index % 2 else 120
+        width = advance(self.face, line)
+        scale = min(100, int(166000 / max(1, width)))
+        left = round(1800 - width * scale / 100) if index % 2 else 120
 
         def event(layer, tags, text):
             return f"Dialogue: {layer},{begin},{finish},KTV,,0,0,0,,{{{tags}}}{text}"
 
         if row["english"]:
-            stretch = min(100, int(166000 / max(1, self.english.getlength(row["english"]))))
+            stretch = min(100, int(166000 / max(1, advance(self.english, row["english"]))))
             yield event(3, rf"\an{6 if index%2 else 4}\pos({1800 if index%2 else 120},{y+61})"
-                        rf"\fn{self.regular}\fs46\fscx{stretch}\bord1\shad0\1c&HDAD8D5&", row["english"])
-        pos = rf"\an4\pos({left},{y})\fn{self.family}\fs85\fscx{scale}\bord2\shad0"
+                        rf"\fn{self.regular}\fs{self.english_size}\fscx{stretch}\bord1\shad0\1c&HDAD8D5&", row["english"])
+        pos = rf"\an{6 if index%2 else 4}\pos({1800 if index%2 else 120},{y})\fn{self.family}\fs{self.romaji_size}\fscx{scale}\bord2\shad0"
         yield event(2, pos + r"\1c&HFFFFFF&", line)
         # Separate clip intervals keep parenthesized backing vocals unswept.
         prefix = ""
         clip = ""
+        offset = 0
         edge = left - 6
         for a, b, part, sung in sweep_parts(row["segments"], cue, backing):
             if not sung and clip:
@@ -171,7 +187,8 @@ class Guides:
                 clip = ""
             prefix += part
             start = edge
-            edge = left + round(self.face.getlength(prefix) * scale / 100)
+            offset += advance(self.face, part)
+            edge = left + round(offset * scale / 100)
             if sung and part:
                 if not clip:
                     clip = rf"\clip({start},0,{start},1080)"
