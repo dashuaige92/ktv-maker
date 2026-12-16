@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 from dataclasses import replace
 from itertools import groupby
 from statistics import median
@@ -356,6 +357,7 @@ def export_alignment(directory, cues, original, lead, masks, windows, routes, al
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mix", type=Path, help="Original full recording for suspect lead windows")
     parser.add_argument("--vocals", type=Path, required=True)
     parser.add_argument("--lyrics", type=Path, required=True)
     parser.add_argument("--model", type=Path, required=True, help="Local NextFire checkpoint directory")
@@ -364,9 +366,22 @@ def main():
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     args = parser.parse_args()
     try:
-        print(align(args.vocals.resolve(strict=True), args.lyrics.resolve(strict=True),
-                    args.model.resolve(strict=True), args.work_dir.resolve(), args.device,
-                    args.chinese_model.resolve(strict=True) if args.chinese_model else None))
+        vocals = args.vocals.resolve(strict=True)
+        model = args.model.resolve(strict=True)
+        chinese = args.chinese_model.resolve(strict=True) if args.chinese_model else None
+        result = align(vocals, args.lyrics.resolve(strict=True), model, args.work_dir.resolve(),
+                       args.device, chinese)
+        if args.mix:
+            from hybrid import hybrid
+            try:
+                candidate = hybrid(result, args.lyrics, vocals, args.mix, model, chinese, args.device)
+                report = json.loads(candidate.with_name("timing-report.json").read_text(encoding="utf8"))
+                count = sum(r.get("hybrid", "").startswith("mix_") for r in report)
+                print(f"Hybrid alignment: {count} lines recovered from the original mix.")
+                result = candidate
+            except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+                print(f"Keeping lead alignment after mix retry: {error}")
+        print(result)
     except (ImportError, OSError, ValueError, RuntimeError) as error:
         parser.exit(1, f"Alignment failed: {error}\n")
 

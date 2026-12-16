@@ -83,7 +83,8 @@ Install the optional dependencies inside the project environment:
 ```
 
 Pass the printed `enhanced.lrc` path to the renderer with the accompaniment and backing-vocal mix as its audio.
-The stage keeps the original line anchors and display text, and uses the isolated lead for timing only.
+The batch supplies the original recording as `--mix` to align.py. The isolated lead remains the primary timing source. Weak lead audio, failed alignment and suspicious short English phrases trigger a second look at the original mix. Short English chants use supported CTC sounds to locate word boundaries and endings. A clearer repetition can supply timing only when the corresponding audio correlates. Other weak lines retry the available Japanese/English or Mandarin aligner. The retry preserves the display text, line anchors and unswept backing responses. Uncertain lines keep the primary result.
+The hybrid subdirectory holds the final LRC and report. The report's `hybrid` field marks attempted lines and the primary model diagnostics remain available in the parent folder. Omit `--mix` for a lead-only comparison. To audition vocals locally, pass the original recording as the renderer's `--audio` input. Normal uploads still use the backing track.
 Alignment searches through the next LRC marker or the end of the recording. Lines that lack acoustic timings use an approximate sweep across that same interval.
 If several highlight steps are compressed against a blank marker, alignment retries that line through the next sung line or the end of the audio. It uses the retry only if the alignment extends past the blank marker and the compressed tail clears.
 The adjacent `timing-report.json` identifies lines that retained their baseline sweep and includes the model diagnostics for review.

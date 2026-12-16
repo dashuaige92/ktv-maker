@@ -113,6 +113,8 @@ def propose(source, folder, flags, vocals, model, duration, debug=False):
 
     torch.set_num_threads(cpu_threads())
     cues = parse_lrc(source, audio_end_ms=duration)
+    if folder.name.startswith("hybrid-"):
+        folder = folder.parent
     if (folder / "ja-en/alignment.json").is_file():
         folder = folder / "ja-en"
     doc = json.loads((folder / "alignment.json").read_text(encoding="utf-8"))

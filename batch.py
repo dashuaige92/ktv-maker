@@ -364,13 +364,14 @@ def timing_flags(report):
     return [flag for line in report for flag in line.get("sweep_flags", [])]
 
 
-def enhance_lyrics(lyric, backing, duration, args, job):
+def enhance_lyrics(lyric, backing, duration, args, job, mix=None):
     vocals = backing.with_name("lead-vocal.flac")
     models = ["--chinese-model", args.chinese_model] if args.chinese_model else []
 
     def align(source, timeout=None):
+        original = ["--mix", mix] if mix else []
         output = run(ROOT / "align.py", "--vocals", vocals, "--lyrics", source,
-                     "--model", args.nextfire, *models, timeout=timeout).splitlines()
+                     "--model", args.nextfire, *models, *original, timeout=timeout).splitlines()
         path = Path(output[-1])
         report = json.loads(path.with_name("timing-report.json").read_text(encoding="utf-8"))
         return path, output[-2], report
@@ -485,7 +486,7 @@ def process(video_id, args, override, job):
     if align_requested:
         print(f"{title}: aligning lyrics", flush=True)
         try:
-            lyric, timing, flags, repairs = enhance_lyrics(lyric, backing, duration, args, job)
+            lyric, timing, flags, repairs = enhance_lyrics(lyric, backing, duration, args, job, audio)
         except ValueError as error:
             timing = f"line-level fallback: {error}"
 
