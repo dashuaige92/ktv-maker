@@ -128,7 +128,7 @@ def failed_items():
         meter = backlog.Meter(db, config.get("daily_units", 8500))
         credentials = worker.Credentials.from_authorized_user_file(str(TOKEN_FILE))
         with worker.AuthorizedSession(credentials) as session:
-            entries = worker.playlist_entries(worker.AccountedSession(session, meter), config["failed"])
+            entries = worker.playlist_entries(worker.AccountedSession(session, meter, "Failed polling"), config["failed"])
     return {hashlib.sha256(item.encode()).hexdigest(): video
             for video, items in entries.items() for item in items}
 

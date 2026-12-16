@@ -112,6 +112,23 @@ class BacklogTests(unittest.TestCase):
     def cycle(self):
         w.run_cycle(self.api, self.config, {})
 
+    def test_daily_sources(self):
+        with self.db() as db:
+            m = b.Meter(db, 100)
+            m.charge(50, "Replies")
+            with self.assertRaises(b.BudgetReached):
+                m.charge(51, "Rejected")
+        with self.db() as db:
+            m = b.Meter(db, 100)
+            self.assertEqual(m.breakdown(), {"Replies":50})
+            self.day += 1
+            self.assertEqual(m.breakdown(), {})
+        self.cycle()
+        with self.db() as db:
+            m = b.Meter(db)
+            self.assertEqual(m.breakdown()["Comment likes"],50)
+            self.assertEqual(sum(m.breakdown().values()), m.limit-m.remaining())
+
     def test_large_list_and_fairness(self):
         self.api.videos = self.ids + [self.ids[0]]
         self.cycle()

@@ -123,6 +123,7 @@ def snapshot():
         pending = waiting(db, channel)
         meter = Meter(db, config.get("daily_units", 8500))
         remaining = meter.remaining()
+        usage = meter.breakdown()
         pause = db.execute("SELECT value FROM settings WHERE key='channel_pause'").fetchone()
         collecting = db.execute("SELECT count(*) FROM requests WHERE phase='collect'").fetchone()[0]
     songs = {}
@@ -158,7 +159,7 @@ def snapshot():
     return dict(at=time.time(), pending=pending, health=health.get("checked_at", 0), alerts=list(health.get("active", {})),
                 free=health.get("free_gib"), songs=list(songs.values()), collecting=collecting,
                 upload_limit=DAILY_UPLOAD_LIMIT, channel_pause=int(pause[0]) if pause else 0,
-                uploads=recent_uploads(channel), units=remaining, limit=meter.limit, failed=len(failed),
+                uploads=recent_uploads(channel), units=remaining, limit=meter.limit, usage=usage, failed=len(failed),
                 week=read(ROOT / "week.json"), debugger=read(ROOT / "debug-status.json"), revision=subprocess.check_output(
                     ["git", "rev-parse", "--short", "HEAD"], text=True).strip())
 

@@ -61,7 +61,16 @@ class Meter:
         row = self.db.execute("SELECT used FROM quota WHERE day=?", (day,)).fetchone()
         return self.limit - (row[0] if row else 0)
 
-    def charge(self, units):
+    def breakdown(self):
+        prefix = f"usage:{self.day()}:"
+        groups = {key[len(prefix):]: int(value) for key, value in self.db.execute(
+            "SELECT key,value FROM settings WHERE key LIKE ?", (prefix+"%",))}
+        older = self.limit - self.remaining() - sum(groups.values())
+        if older > 0:
+            groups["Unclassified or reserved"] = older
+        return groups
+
+    def charge(self, units, source="Other"):
         # Commit BEFORE making a request. Failed requests and restarts still count.
         with self.db:
             day = self.day()
@@ -70,6 +79,8 @@ class Meter:
                     "UPDATE quota SET used=used+? WHERE day=? AND used+?<=?",
                     (units, day, units, self.limit - self.floor)).rowcount:
                 raise BudgetReached("local YouTube quota budget reached")
+            key = f"usage:{day}:{source}"
+            put(self.db, key, str(int(get(self.db, key) or 0) + units))
 
     def exhausted(self):
         with self.db:

@@ -5,6 +5,9 @@
 <main><header><h1><span class=brand><i></i><i></i><i></i><i></i></span>KTV Maker <small> / Operations</small></h1><div class=row><a href="https://github.com/dashuaige92/ktv-maker-ops/issues">Incidents ↗</a><a href="https://music.youtube.com/playlist?list=PLN7oshUUYJmo">Failed playlist ↗</a><span class=tag id=health>Connecting</span></div></header>
 <div id=banner role=status></div><section class=hero id=hero>Reading Oracle…</section>
 <div id=cards class=cards></div><section class=line id=metrics></section><p id=week class=muted style="margin-bottom:18px"></p>
+<details class=box><summary class=row style="padding:16px"><b>YouTube API usage</b><small id=spent></small></summary>
+<div class=info><div id=usage class=segments></div><small>Worker estimates since midnight Pacific. Upload calls have a separate allowance. Earlier usage and quota holds are grouped together.</small>
+<p><a href="https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas?project=ktv-maker">View all project usage on Google Cloud ↗</a></p></div></details>
 <details class=box id=manage style="margin:16px 0"><summary class=row style="padding:16px"><b>Manage queue</b><small id=waiting></small></summary><div id=requests class=info></div></details>
 <section class=box><nav><h2>Song history <small id=count></small></h2><div class=row><input type=search id=search placeholder="Search titles or video IDs" aria-label="Search songs"><select id=filter aria-label="Status"><option>All songs</option><option>Queued</option><option>Processing</option><option>YouTube</option><option>Failed</option><option>Completed</option><option>On Failed playlist</option><option>With incidents</option><option>Flagged</option><option>Deferred</option><option>Rejected</option></select></div></nav>
 <div class="list head"><span>Song</span><span>Status</span><span>Latest stage</span><span>Run time</span></div><div id=songs></div></section>
@@ -56,6 +59,8 @@ function manage(d){
 function show(){
  if(!data)return;
  manage(data);
+ $('spent').textContent=(data.limit-data.units)+' / '+data.limit+' worker units';
+ $('usage').innerHTML=Object.entries(data.usage||{}).sort((a,b)=>b[1]-a[1]).map(([label,n])=>'<div><small>'+esc(label)+'</small><b>'+esc(n)+'</b></div>').join('');
  const d=data, all=d.songs, active=all.find(s=>s.status==='Processing'),filter=$('filter').value,q=$('search').value.toLowerCase(),open=new Set([...document.querySelectorAll('details[open]')].map(x=>x.id));
  if(d.channel_pause>d.at&&!d.alerts.some(x=>x.startsWith('Upload pause')))d.alerts.push('Upload pause until '+clock(d.channel_pause));
  const stale=Date.now()/1000-d.at>60||d.at-d.health>700;

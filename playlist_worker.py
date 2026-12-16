@@ -256,15 +256,29 @@ def feedback(session, channel, db):
 
 
 class AccountedSession:
-    def __init__(self, session, meter):
+    def __init__(self, session, meter, source=None):
         self.session = session
         self.meter = meter
+        self.source = source
 
     def get(self, url, **kwargs):
         return self.request("GET", url, **kwargs)
 
     def request(self, method, url, **kwargs):
-        self.meter.charge(1 if method == "GET" else 50)
+        resource = url.split("?")[0].rsplit("/", 1)[-1]
+        label = {
+            ("GET","channels"): "Channel checks",
+            ("GET","commentThreads"): "Comment polling",
+            ("GET","comments"): "Reply checks",
+            ("PUT","comments"): "Comment likes",
+            ("POST","comments"): "Comment replies",
+            ("GET","videos"): "Video checks",
+            ("GET","playlists"): "Playlist checks",
+            ("GET","playlistItems"): "Playlist reads",
+            ("POST","playlistItems"): "Failed additions",
+            ("DELETE","playlistItems"): "Failed removals",
+        }.get((method, resource), "Other")
+        self.meter.charge(1 if method == "GET" else 50, self.source or label)
         response = self.session.request(method, url, **kwargs)
         if response.status_code in (403, 429) and any(
                 key in response.text for key in ("quotaExceeded", "dailyLimitExceeded")):
@@ -302,7 +316,7 @@ def process_backlog(session, config, options, db, meter):
             job.mkdir(parents=True, exist_ok=True)
             with FileLock(str(job / "job.lock"), timeout=0):
                 # Include the upload subprocess's channel check. Uploads have a separate cap.
-                meter.charge(1)
+                meter.charge(1, "Upload channel checks")
                 try:
                     record = batch.process(video, args, options.get(video, {}), job)
                 except batch.TrackTooLong:
