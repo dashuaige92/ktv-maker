@@ -19,6 +19,10 @@ def public_song(song):
     if not re.fullmatch(ID, v) or status not in STATES:
         return None
     item = dict(id=v, title=str(song.get("title") or v)[:160], status=status)
+    for key in ("queued_at", "started_at", "finished_at", "uploaded_at"):
+        stamp = song.get(key)
+        if type(stamp) in (int, float) and 0 < stamp < 1e11:
+            item[key] = int(stamp)
     if status == "Completed":
         link = re.fullmatch(r"https://(?:www\.youtube\.com/watch\?v=|youtu\.be/)("+ID+")",song.get("url") or "")
         if link:

@@ -56,6 +56,10 @@ function manage(d){
   container.append(list)
  }
 }
+function songDates(s){
+ const dates=[['Queued',s.queued_at],['Started',s.started_at],['Finished',s.finished_at],['Uploaded',s.uploaded_at]];
+ return dates.filter(([,t])=>t).sort((a,b)=>a[1]-b[1]).map(([label,t])=>label+' '+new Date(t*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}))
+}
 function show(){
  if(!data)return;
  manage(data);
@@ -74,9 +78,11 @@ function show(){
  const rows=all.filter(s=>(filter==='All songs'||s.status===filter||filter==='With incidents'&&(s.past.length||s.reason)||filter==='On Failed playlist'&&s.listed||filter==='Flagged'&&s.flagged)&&(s.id+' '+s.title).toLowerCase().includes(q)).sort((a,b)=>rank(a)-rank(b));
  $('count').textContent=rows.length+' of '+all.length;
  $('songs').innerHTML=rows.map(s=>{
+ const dates=songDates(s);
  const r=s.runs.at(-1),end=r?.end||(s.status==='Processing'?d.at:undefined),id='v'+s.id;
  const link=/^https:\/\/(www\.youtube\.com\/watch\?v=|youtu\.be\/)[\w-]{11}$/.test(s.url)?' · <a href="'+esc(s.url)+'">KTV upload ↗</a>':'';
- return '<details id="'+id+'" '+(open.has(id)?'open':'')+'><summary class=list><div><strong>'+esc(s.title)+'</strong><small>'+s.id+(s.retry?' · retry':'')+(s.flagged?' · flagged':'')+'</small></div><div><span class="tag '+s.status+'">'+label(s.status)+'</span></div><div>'+esc(s.status==='YouTube'?'YouTube processing':s.status==='Queued'?'Waiting':r?.stages.at(-1)[0]||'—')+'</div><div>'+dur(end-r?.start)+'</div></summary><div class=info><a href="https://youtu.be/'+s.id+'">Source ↗</a>'+link+' · <a href="https://github.com/dashuaige92/ktv-maker-ops/issues?q='+s.id+'">Incident history ↗</a>'+
+ return '<details id="'+id+'" '+(open.has(id)?'open':'')+'><summary class=list><div><strong>'+esc(s.title)+'</strong><small>'+s.id+(s.retry?' · retry':'')+(s.flagged?' · flagged':'')+(dates.length?' · '+esc(dates.at(-1)):'')+'</small></div><div><span class="tag '+s.status+'">'+label(s.status)+'</span></div><div>'+esc(s.status==='YouTube'?'YouTube processing':s.status==='Queued'?'Waiting':r?.stages.at(-1)[0]||'—')+'</div><div>'+dur(end-r?.start)+'</div></summary><div class=info><a href="https://youtu.be/'+s.id+'">Source ↗</a>'+link+' · <a href="https://github.com/dashuaige92/ktv-maker-ops/issues?q='+s.id+'">Incident history ↗</a>'+
+ (dates.length?'<p>'+esc(dates.join(' · '))+' (local time)</p>':'')+
  (s.reason||s.past.length?'<p><b>Issue</b> · '+esc(s.reason||s.past[0])+'</p>':'')+
  (s.fix?'<p><b>Repair attempted</b> · '+esc(s.fix)+'</p>':'')+
  [...s.runs].reverse().map((a,i)=>'<p><b>'+clock(a.start)+'</b> · '+esc(a.outcome||(!i&&s.status==='Processing'?'Running':'End unavailable'))+' '+esc(a.detail)+'</p><div class=segments>'+a.stages.map(([k,t],j)=>'<div><small>'+esc(k)+'</small><b>'+dur((a.stages[j+1]?.[1]||a.end||(!i?end:undefined))-t)+'</b></div>').join('')+'</div>').join('')+(r?'':'<p>No recorded stage times.</p>')+'</div></details>'}).join('')||'<p style="padding:24px">No songs match this view.</p>';

@@ -26,6 +26,19 @@ def open_db(root, channel):
         CREATE TABLE IF NOT EXISTS tracks (
             id INTEGER PRIMARY KEY, request INTEGER, video TEXT, result TEXT, reason TEXT,
             url TEXT, flagged INTEGER DEFAULT 0, UNIQUE(request,video));
+        CREATE TABLE IF NOT EXISTS track_times (
+            track INTEGER PRIMARY KEY, queued INTEGER, finished INTEGER);
+        CREATE TRIGGER IF NOT EXISTS record_queue AFTER INSERT ON tracks
+        BEGIN
+            INSERT OR REPLACE INTO track_times(track,queued) VALUES(NEW.id,strftime('%s','now'));
+        END;
+        CREATE TRIGGER IF NOT EXISTS record_result AFTER UPDATE OF result ON tracks
+        WHEN OLD.result IS NOT NEW.result
+        BEGIN
+            INSERT INTO track_times(track,finished) VALUES(NEW.id,
+                CASE WHEN NEW.result IS NOT NULL THEN strftime('%s','now') END)
+            ON CONFLICT(track) DO UPDATE SET finished=excluded.finished;
+        END;
         CREATE INDEX IF NOT EXISTS worklist ON tracks(result,request,id);
         CREATE TABLE IF NOT EXISTS replies (
             id INTEGER PRIMARY KEY, request INTEGER, kind TEXT, body TEXT,

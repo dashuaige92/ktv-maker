@@ -37,6 +37,10 @@ let songs=[],tab='All';
 const names={All:'All songs',Queued:'Queued',Processing:'Processing',YouTube:'Confirming',Completed:'Ready',Failed:'Failed',Deferred:'Deferred',Rejected:'Rejected'};
 const order=['Processing','Queued','YouTube','Deferred','Failed','Rejected','Completed'];
 function link(v,label){let a=make('a',label);a.href='https://youtu.be/'+v;return a}
+function songDates(s){
+ const dates=[['Queued',s.queued_at],['Started',s.started_at],['Finished',s.finished_at],['Uploaded',s.uploaded_at]];
+ return dates.filter(([,t])=>t).sort((a,b)=>a[1]-b[1]).map(([label,t])=>label+' '+new Date(t*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}))
+}
 function render(){
  let opened=new Set([...document.querySelectorAll('details[open]')].map(e=>e.id));
  $('tabs').replaceChildren();
@@ -52,6 +56,9 @@ function render(){
   if(!(s.title+' '+s.id).toLowerCase().includes(query)&&!query.includes(s.id.toLowerCase()))continue;
   let row=make('details'),sum=make('summary'),head=make('div'),info=make('div',null,'info');
   row.id=s.id;row.open=opened.has(s.id);head.append(make('strong',s.title),make('small',s.id+(s.recovered?' · Recovered after retry':'')));
+  const dates=songDates(s);
+  if(dates.length)head.append(make('small',' · '+dates.at(-1)));
+  if(dates.length)info.append(make('p',dates.join('  ·  ')+' (local time)'));
   sum.append(head,make('span',s.stage||names[s.status],s.status));info.append(link(s.id,'Original song ↗'));
   if(s.upload)info.append('　',link(s.upload,'Play karaoke ↗'));
   if(s.issue)info.append(make('p',s.issue));

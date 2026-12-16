@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from contextlib import closing
 from backlog import Meter, cancel, get
-from upload import DAILY_UPLOAD_LIMIT, recent_uploads, save_json
+from upload import UPLOADS, DAILY_UPLOAD_LIMIT, recent_uploads, save_json
 
 ROOT = Path("work")
 TOKEN = secrets.token_urlsafe(32)
@@ -126,6 +126,14 @@ def snapshot():
         usage = meter.breakdown()
         pause = db.execute("SELECT value FROM settings WHERE key='channel_pause'").fetchone()
         collecting = db.execute("SELECT count(*) FROM requests WHERE phase='collect'").fetchone()[0]
+        times = {}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='track_times'").fetchone():
+            times = {t["track"]: t for t in db.execute("SELECT * FROM track_times")}
+    uploaded = {}
+    for path in UPLOADS.glob(f"{channel}-*.json"):
+        state = read(path)
+        if state.get("video_id") and state.get("uploaded_at"):
+            uploaded[state["video_id"]] = state["uploaded_at"]
     songs = {}
     live = subprocess.check_output(["systemctl", "--user", "show", "ktv-worker.service",
                                     "-p", "MainPID", "--value"], text=True).strip()
@@ -148,9 +156,20 @@ def snapshot():
                 status = "Processing"
             elif run.get("outcome") == "Deferred":
                 status = "Deferred"
-        songs[v] = dict(id=v, title=receipt.get("title") or run.get("title") or titles.get(v) or v,
+        url = receipt.get("url") or row["url"]
+        stamp = times.get(row["id"], {})
+        queued = stamp["queued"] if stamp else None
+        finished = stamp["finished"] if stamp else None
+        started = run.get("start")
+        if queued and started and started < queued:
+            started = None
+        if not finished and not queued and row["result"]:
+            finished = run.get("end")
+        upload_time = uploaded.get((url or "").split("=")[-1]) if status == "Completed" else None
+        songs[v] = dict(queued_at=queued, started_at=started, finished_at=finished, uploaded_at=upload_time,
+                        id=v, title=receipt.get("title") or run.get("title") or titles.get(v) or v,
                         status=status, retry=bool(row["retry"]), reason=row["reason"], past=[],
-                        url=row["url"] or receipt.get("url"), flagged=bool(row["flagged"]),
+                        url=url, flagged=bool(row["flagged"]),
                         runs=runs, fix=fixes.get(v), listed=v in failed, attempt=row["id"])
     for v in failed - songs.keys():
         if re.fullmatch(ID, v):
