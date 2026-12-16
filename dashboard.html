@@ -5,6 +5,7 @@
 <main><header><h1><span class=brand><i></i><i></i><i></i><i></i></span>KTV Maker <small> / Operations</small></h1><div class=row><a href="https://github.com/dashuaige92/ktv-maker-ops/issues">Incidents ↗</a><a href="https://music.youtube.com/playlist?list=PLN7oshUUYJmo">Failed playlist ↗</a><span class=tag id=health>Connecting</span></div></header>
 <div id=banner role=status></div><section class=hero id=hero>Reading Oracle…</section>
 <div id=cards class=cards></div><section class=line id=metrics></section><p id=week class=muted style="margin-bottom:18px"></p>
+<details class=box id=manage style="margin:16px 0"><summary class=row style="padding:16px"><b>Manage queue</b><small id=waiting></small></summary><div id=requests class=info></div></details>
 <section class=box><nav><h2>Song history <small id=count></small></h2><div class=row><input type=search id=search placeholder="Search titles or video IDs" aria-label="Search songs"><select id=filter aria-label="Status"><option>All songs</option><option>Queued</option><option>Processing</option><option>YouTube</option><option>Failed</option><option>Completed</option><option>On Failed playlist</option><option>With incidents</option><option>Flagged</option><option>Deferred</option><option>Rejected</option></select></div></nav>
 <div class="list head"><span>Song</span><span>Status</span><span>Latest stage</span><span>Run time</span></div><div id=songs></div></section>
 <footer class="muted row"><span id=stamp></span><a href="https://github.com/dashuaige92/ktv-maker/commits/main/">Deployment history ↗</a></footer>
@@ -12,8 +13,49 @@
 const $=id=>document.getElementById(id), esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'), clock=t=>new Date(t*1000).toLocaleString(), dur=n=>{if(!Number.isFinite(n))return '—';n=Math.max(0,Math.round(n));return (n>=3600?Math.floor(n/3600)+'h ':'')+(n>=60?Math.floor(n/60)%60+'m ':'')+n%60+'s'};
 let data;
 const group=['Processing','Queued','YouTube','Failed','Completed'], label=s=>s==='YouTube'?'Confirming':s;
+let token;
+function manage(d){
+ const groups=d.pending||[],titles=new Map(d.songs.map(s=>[s.id,s.title]));
+ $('waiting').textContent=groups.length+' requests with waiting songs or imports';
+ const container=$('requests'), expanded=new Set([...container.querySelectorAll('details[open]')].map(x=>x.id));
+ container.replaceChildren();
+ function remove(parent,group,track,label,question){
+  const button=document.createElement('button');button.textContent=label;button.style.color='#9b3a27';
+  button.onclick=async()=>{
+   if(!confirm(question+' Active work and published videos are preserved.'))return;
+   button.disabled=true;
+   try{
+    const response=await fetch('/cancel',{method:'POST',headers:{'Content-Type':'application/json','X-KTV-Token':token},body:JSON.stringify({request:group.id,track})});
+    if(!response.ok)throw Error();
+    const result=await response.json();
+    $('waiting').textContent='Cancelled '+result.cancelled+' waiting tracks. Refreshing…';
+    setTimeout(refresh,1200)
+   }catch{button.disabled=false;alert('Queue changed or access expired. Refresh and try again.');refresh()}
+  };
+  parent.append(button)
+ }
+ if(!groups.length)container.textContent='Nothing waiting to be cancelled.';
+ for(const g of groups){
+  const row=document.createElement('div');row.className='line';
+  const name=(g.playlist?'Playlist '+g.source:titles.get(g.source)||g.source)+' · request #'+g.id;
+  const text=document.createElement('b');text.textContent=name;row.append(text);
+  const count=g.items.length;
+  remove(row,g,0,g.importing?'Stop import':g.playlist?'Cancel '+count+' waiting':'Cancel song',g.importing?'Stop importing '+name+' and cancel all waiting items?':'Cancel '+count+' waiting songs from '+name+'?');
+  container.append(row);
+  if(!g.playlist||g.importing)continue;
+  const list=document.createElement('details');list.id='req'+g.id;list.open=expanded.has(list.id);
+  const summary=document.createElement('summary');summary.textContent='View waiting songs';list.append(summary);
+  for(const [id,video] of g.items){
+   const line=document.createElement('div');line.className='line';const link=document.createElement('a');
+   link.href='https://youtu.be/'+video;link.textContent=titles.get(video)||video;line.append(link);
+   remove(line,g,id,'Cancel song','Cancel '+link.textContent+' from '+name+'?');list.append(line)
+  }
+  container.append(list)
+ }
+}
 function show(){
  if(!data)return;
+ manage(data);
  const d=data, all=d.songs, active=all.find(s=>s.status==='Processing'),filter=$('filter').value,q=$('search').value.toLowerCase(),open=new Set([...document.querySelectorAll('details[open]')].map(x=>x.id));
  if(d.channel_pause>d.at&&!d.alerts.some(x=>x.startsWith('Upload pause')))d.alerts.push('Upload pause until '+clock(d.channel_pause));
  const stale=Date.now()/1000-d.at>60||d.at-d.health>700;
@@ -37,6 +79,6 @@ function show(){
 }
 $('cards').onclick=e=>{const s=e.target.closest('button')?.dataset.filter;if(s){$('filter').value=$('filter').value===s?'All songs':s;show()}};
 $('filter').onchange=$('search').oninput=show;
-async function refresh(){try{const res=await fetch('/status.json');if(!res.ok)throw Error();data=await res.json();show()}catch{$('health').textContent='Disconnected';$('health').className='tag bad';$('banner').textContent='Waiting for Oracle. Last displayed values may be stale.'}}
+async function refresh(){try{const res=await fetch('/status.json');if(!res.ok)throw Error();token=res.headers.get('X-KTV-Token');data=await res.json();show()}catch{$('health').textContent='Disconnected';$('health').className='tag bad';$('banner').textContent='Waiting for Oracle. Last displayed values may be stale.'}}
 refresh();setInterval(refresh,15000)
 </script></html>

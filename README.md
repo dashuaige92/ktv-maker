@@ -352,3 +352,13 @@ Oracle checks for changes every ten minutes using ktv-public.timer. A dedicated
 deploy key can write only to the separate public site repository. The publisher
 builds a new object from allowed fields in public_status.py. Never publish
 work/dashboard.json, the private dashboard HTML or the operations repository.
+
+### Manage queue
+
+Use Manage queue on the private SSH-forwarded dashboard to cancel a waiting
+song, the waiting portion of one playlist submission, or a pending import.
+The operation records cancellations in SQLite. It cannot remove published
+videos, interrupt a claimed conversion or cancel a pending upload confirmation.
+Cancellation does not ban future submissions. The trusted boundary is access
+to the local SSH tunnel. Same-origin POSTs require the dashboard token.
+Keep port 8765 on loopback. Anyone with access to that tunnel can manage requests.

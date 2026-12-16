@@ -91,6 +91,10 @@ def reply(db, request, kind, body):
 def page(db, request, videos, token="", error=None):
     key = request["id"]
     with db:
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM requests WHERE id=? AND phase='collect'", (key,)).fetchone():
+            return
         db.executemany("INSERT OR IGNORE INTO tracks(request,video) VALUES(?,?)",
                        ((key, video) for video in videos))
         if token:
@@ -142,6 +146,28 @@ def claim(db, now):
         return item
 
 
+def cancel(db, request, track, protected):
+    """Cancel pending members of one request, leaving other requests intact."""
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute("SELECT * FROM requests WHERE id=? AND phase IN ('ready','collect')",
+                         (request,)).fetchone()
+        if not row or (track and row["phase"] == "collect"):
+            return None
+        busy = get(db, "processing_track")
+        candidates = db.execute("SELECT id,video FROM tracks WHERE request=? AND result IS NULL",
+                                (request,)).fetchall()
+        removed = [r["id"] for r in candidates if (not track or track == r["id"])
+                   and str(r["id"]) != busy and not protected(r["video"])]
+        if not removed and row["phase"] != "collect":
+            return None
+        db.executemany("UPDATE tracks SET result='cancelled',reason='cancelled by operator' WHERE id=?",
+                       [(i,) for i in removed])
+        if len(removed) == len(candidates) or row["phase"] == "collect":
+            db.execute("UPDATE requests SET phase='cancelled',token='' WHERE id=?", (request,))
+        return len(removed)
+
+
 def finish(db, item, result, reason="", url="", flagged=False):
     with db:
         db.execute("DELETE FROM settings WHERE key=?", ("wait:" + item["video"],))
@@ -166,7 +192,7 @@ def finish(db, item, result, reason="", url="", flagged=False):
                               (key, key)).fetchall()
             title = "finished" if done == total else "progress"
             details = [r["url"] or f"{r['video']}: {r['reason']}" for r in rows]
-            if any(not r["url"] for r in rows):
+            if any(not r["url"] and r["reason"] != "cancelled by operator" for r in rows):
                 details.append("We’ll look into the unsuccessful requests.")
             reply(db, item, str(done),
                   f"Playlist {item['source']} {title} ({done}/{total})\n" + "\n".join(details))

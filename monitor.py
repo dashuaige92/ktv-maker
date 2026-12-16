@@ -1,4 +1,6 @@
-"""Read-only loopback monitor. Store stage boundaries, never raw command output."""
+"""Loopback operations dashboard. Only waiting queue items can be cancelled."""
+import secrets
+import threading
 import json
 import re
 import sqlite3
@@ -7,10 +9,12 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from contextlib import closing
-from backlog import Meter
+from backlog import Meter, cancel, get
 from upload import DAILY_UPLOAD_LIMIT, recent_uploads, save_json
 
 ROOT = Path("work")
+TOKEN = secrets.token_urlsafe(32)
+WAKE = threading.Event()
 JOBS = ROOT / "playlist-jobs"
 ID = r"[a-zA-Z0-9_-]{11}"
 STAGES = {"preparing backing track": "Backing", "aligning lyrics": "Alignment",
@@ -88,6 +92,21 @@ def journal():
     return log
 
 
+def waiting(db, channel):
+    busy = get(db, "processing_track")
+    groups = {}
+    for row in db.execute("""SELECT r.id,r.source,r.playlist,r.phase,t.id AS track,t.video
+        FROM requests r LEFT JOIN tracks t ON r.id=t.request AND t.result IS NULL
+        WHERE r.phase IN ('collect','ready') ORDER BY r.id,t.id"""):
+        group = groups.setdefault(row["id"], dict(id=row["id"], source=row["source"],
+                    playlist=bool(row["playlist"]), importing=row["phase"]=="collect", items=[]))
+        video = row["video"]
+        if (video and re.fullmatch(ID,video) and str(row["track"]) != busy and
+                not (JOBS/video/f"upload-{channel}.json").exists()):
+            group["items"].append([row["track"],video])
+    return [g for g in groups.values() if g["items"] or g["importing"]]
+
+
 def snapshot():
     history = journal()
     config = read(ROOT / "playlist-worker.json")
@@ -100,7 +119,8 @@ def snapshot():
                                  uri=True)) as db:
         db.row_factory = sqlite3.Row
         rows = list(db.execute("""SELECT t.*,r.retry FROM tracks t JOIN requests r ON t.request=r.id
-                               ORDER BY t.id DESC"""))
+                               WHERE t.result IS NOT 'cancelled' ORDER BY t.id DESC"""))
+        pending = waiting(db, channel)
         meter = Meter(db, config.get("daily_units", 8500))
         remaining = meter.remaining()
         pause = db.execute("SELECT value FROM settings WHERE key='channel_pause'").fetchone()
@@ -135,7 +155,7 @@ def snapshot():
         if re.fullmatch(ID, v):
             songs[v] = dict(id=v, title=titles.get(v, v), status="Failed", listed=True,
                             runs=[], past=[], reason="Playlist entry only")
-    return dict(at=time.time(), health=health.get("checked_at", 0), alerts=list(health.get("active", {})),
+    return dict(at=time.time(), pending=pending, health=health.get("checked_at", 0), alerts=list(health.get("active", {})),
                 free=health.get("free_gib"), songs=list(songs.values()), collecting=collecting,
                 upload_limit=DAILY_UPLOAD_LIMIT, channel_pause=int(pause[0]) if pause else 0,
                 uploads=recent_uploads(channel), units=remaining, limit=meter.limit, failed=len(failed),
@@ -144,6 +164,38 @@ def snapshot():
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        host = self.headers.get("Host")
+        if (self.path != "/cancel" or host not in ("localhost:8765","127.0.0.1:8765")
+                or self.headers.get("Origin") != "http://" + host
+                or self.headers.get("X-KTV-Token") != TOKEN
+                or self.headers.get("Content-Type") != "application/json"):
+            return self.send_error(403)
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= 256:
+                raise ValueError()
+            body = json.loads(self.rfile.read(size))
+            request, track = body["request"], body["track"]
+            if not (type(request) is int and type(track) is int and
+                    0 < request < 2**63 and 0 <= track < 2**63):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError):
+            return self.send_error(400)
+        channel = read(ROOT/"playlist-worker.json")["channel"]
+        path = JOBS/f"backlog-{channel}.sqlite3"
+        with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=rw", uri=True)) as db:
+            db.row_factory = sqlite3.Row
+            count = cancel(db, request, track, lambda v: not re.fullmatch(ID,v) or
+                           (JOBS/v/f"upload-{channel}.json").exists())
+        if count is None:
+            return self.send_error(409)
+        WAKE.set()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(dict(cancelled=count)).encode())
+
     def do_GET(self):
         if self.headers.get("Host") not in ("localhost:8765", "127.0.0.1:8765"):
             return self.send_error(403)
@@ -151,6 +203,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(404)
         data = Path("dashboard.html" if self.path == "/" else "work/dashboard.json").read_bytes()
         self.send_response(200)
+        if self.path == "/status.json":
+            self.send_header("X-KTV-Token", TOKEN)
         self.send_header("Content-Type", ("text/html" if self.path == "/" else "application/json")+"; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
@@ -160,7 +214,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    import threading
     import traceback
     server = ThreadingHTTPServer(("127.0.0.1", 8765), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -169,4 +222,5 @@ if __name__ == "__main__":
             save_json(ROOT / "dashboard.json", json.dumps(snapshot(), ensure_ascii=False))
         except Exception:
             traceback.print_exc()
-        time.sleep(15)
+        WAKE.wait(15)
+        WAKE.clear()
