@@ -15,13 +15,14 @@ const group=['Processing','Queued','YouTube','Failed','Completed'], label=s=>s==
 function show(){
  if(!data)return;
  const d=data, all=d.songs, active=all.find(s=>s.status==='Processing'),filter=$('filter').value,q=$('search').value.toLowerCase(),open=new Set([...document.querySelectorAll('details[open]')].map(x=>x.id));
+ if(d.channel_pause>d.at&&!d.alerts.some(x=>x.startsWith('Upload pause')))d.alerts.push('Upload pause until '+clock(d.channel_pause));
  const stale=Date.now()/1000-d.at>60||d.at-d.health>700;
  $('health').className='tag '+(stale||d.alerts.length?'bad':'ok');$('health').textContent=stale?'Stale data':d.alerts.length?'Check worker':'Worker healthy';
  $('banner').textContent=d.alerts.join(' · ');
  $('hero').innerHTML=active?'<small>NOW PROCESSING</small><h2>'+esc(active.title)+'</h2><p>'+esc(active.runs.at(-1).stages.at(-1)[0])+' · '+dur(d.at-active.runs.at(-1).start)+' elapsed</p>':'<small>ORACLE WORKER</small><h2>No active conversion</h2><p>'+all.filter(s=>s.status==='Queued').length+' queued · '+d.collecting+' requests expanding</p>';
  $('cards').innerHTML=group.map(s=>'<button data-filter="'+s+'" class="'+(s===filter?'on':'')+'">'+label(s)+'<b>'+all.filter(x=>x.status===s).length+'</b></button>').join('');
- $('metrics').innerHTML=[['On Failed playlist',d.failed+' incl. retries'],['Uploads · 24h',d.uploads+' / 50'],['API units left · est.',d.units+' / '+d.limit],['Free disk',d.free+' GiB'],['Oracle debugger',d.debugger.status||'Off']].map(([k,v])=>'<div class=metric><small>'+k+'</small><b>'+esc(v)+'</b></div>').join('');
- $('week').textContent=d.week?.reset ? 'Subscription � '+d.week.charged+' / 30 percentage points attributed to the Windows debugger (estimate) � '+d.week.account+'% account use at '+clock(d.week.at)+' � Reset '+clock(d.week.reset) : '';
+ $('metrics').innerHTML=[['On Failed playlist',d.failed+' incl. retries'],['Uploads · 24h',d.uploads+' / '+d.upload_limit],['API units left · est.',d.units+' / '+d.limit],['Free disk',d.free+' GiB'],['Oracle debugger',d.debugger.status||'Off']].map(([k,v])=>'<div class=metric><small>'+k+'</small><b>'+esc(v)+'</b></div>').join('');
+ $('week').textContent=d.week?.reset ? 'Subscription · '+d.week.charged+' / 30 percentage points attributed to the Windows debugger (estimate) · '+d.week.account+'% account use at '+clock(d.week.at)+' · Reset '+clock(d.week.reset) : '';
  const rank=s=>{let i=group.indexOf(s.status);return i<0?6:i};
  const rows=all.filter(s=>(filter==='All songs'||s.status===filter||filter==='With incidents'&&(s.past.length||s.reason)||filter==='On Failed playlist'&&s.listed||filter==='Flagged'&&s.flagged)&&(s.id+' '+s.title).toLowerCase().includes(q)).sort((a,b)=>rank(a)-rank(b));
  $('count').textContent=rows.length+' of '+all.length;

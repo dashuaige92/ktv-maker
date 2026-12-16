@@ -118,11 +118,11 @@ class BacklogTests(unittest.TestCase):
         self.api.inputs.append(comment("b", "https://youtu.be/otherSong01", "two"))
         self.cycle()
         self.assertEqual(self.calls[3], "otherSong01")
-        for _ in range(16):
+        for _ in range(26):
             self.cycle()
-        self.assertEqual(len(self.calls), 50)
+        self.assertEqual(len(self.calls), 80)
         self.cycle()
-        self.assertEqual(len(self.calls), 50)
+        self.assertEqual(len(self.calls), 80)
         for _ in range(5):
             self.day += 1
             self.uploads = 0
@@ -137,6 +137,34 @@ class BacklogTests(unittest.TestCase):
         self.assertIn("260/260", replies[-1])
         self.assertEqual(sum(msg.count("https://youtu.be/") for msg in replies), 260)
         self.assertTrue(any(p == "b" and "otherSong01" in msg for p, msg in self.api.sent))
+
+    def test_single_priority_and_rotation_survive_restart(self):
+        with self.db() as db:
+            for i in range(2):
+                with db:
+                    b.submit(db, str(i), "", "one", str(i), True)
+                b.page(db, db.execute("SELECT * FROM requests ORDER BY id DESC").fetchone(),
+                       [f"{i}-{n}" for n in range(4)])
+            for i in range(6):
+                with db:
+                    b.submit(db, f"s{i}", "", "one", f"s{i}")
+                b.page(db, db.execute("SELECT * FROM requests ORDER BY id DESC").fetchone(), [f"s{i}"])
+        order = []
+        for _ in range(10):
+            with self.db() as db:
+                item = b.claim(db, 100)
+                order.append(item["video"])
+                b.finish(db, item, "completed")
+        self.assertEqual(order, ["s0","s1","s2","0-0","s3","s4","s5","1-0","0-1","1-1"])
+
+    def test_channel_limit_stops_new_work(self):
+        with patch.object(w.batch, "process", side_effect=ValueError("uploadLimitExceeded")) as proc:
+            self.cycle()
+            self.cycle()
+            proc.assert_called_once()
+        with self.db() as db:
+            self.assertIsNone(b.get(db, "processing_track"))
+            self.assertTrue(b.get(db, "channel_pause"))
 
     def test_resume_partial_snapshot(self):
         with self.db() as db:
@@ -214,7 +242,7 @@ class BacklogTests(unittest.TestCase):
 
     def test_large_ordinary_burst(self):
         self.api.inputs = [comment("bulk", " ".join("https://youtu.be/" + v for v in self.ids[:101]), "a")]
-        self.uploads = 50
+        self.uploads = 80
         for _ in range(3):
             self.cycle()
         with self.db() as db:

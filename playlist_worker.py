@@ -283,10 +283,9 @@ def process_backlog(session, config, options, db, meter):
     )
     failed = None
     for _ in range(3):
-        item = b.next_track(db, int(time.time()))
-        if item is None:
+        if int(b.get(db, "channel_pause") or 0) > time.time():
+            LOG.info("Channel upload pause active")
             break
-        video = item["video"]
         if recent_uploads(channel) >= DAILY_UPLOAD_LIMIT:
             LOG.info("%s. Ending Queue processing for this run.", UPLOAD_LIMIT_MESSAGE)
             break
@@ -294,9 +293,13 @@ def process_backlog(session, config, options, db, meter):
             raise b.BudgetReached("reserving capacity for polling and feedback")
         if not housekeeping.ready(batch.JOBS.parent):
             break
+        item = b.claim(db, int(time.time()))
+        if item is None:
+            break
+        video = item["video"]
         job = batch.JOBS / video
-        job.mkdir(parents=True, exist_ok=True)
         try:
+            job.mkdir(parents=True, exist_ok=True)
             with FileLock(str(job / "job.lock"), timeout=0):
                 # Include the upload subprocess's channel check. Uploads have a separate cap.
                 meter.charge(1)
@@ -343,9 +346,14 @@ def process_backlog(session, config, options, db, meter):
             with db:
                 db.execute("UPDATE requests SET turn=? WHERE id=?", (time.time_ns(), item["id"]))
                 b.put(db, "wait:" + video, str(int(time.time()) + 300))
+                if "uploadLimitExceeded" in str(error):
+                    b.put(db, "channel_pause", str(int(time.time()) + 86400))
             if any(word in str(error) for word in ("quotaExceeded", "dailyLimitExceeded")):
                 meter.exhausted()
             break
+        finally:
+            with db:
+                db.execute("DELETE FROM settings WHERE key='processing_track'")
 
 
 def run_cycle(session, config, options, mode="both"):

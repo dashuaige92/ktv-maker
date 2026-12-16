@@ -167,12 +167,17 @@ Oversize songs are recorded as too_long and skipped. Temporary errors stop proce
 for that run and defer the affected track for five minutes. The worker never enables
 replacement uploads. Confirmed recordings reuse existing receipts.
 
-The upload cap stays at 50 per rolling 24 hours, including CLI uploads. Both ordinary
+Single-link song comments get priority at the next track boundary. After three
+singles, one waiting bulk request gets a turn. Playlists and multi-link comments
+share the bulk class. Service rotates by author and then by request across restarts.
+
+The upload cap is 80 per rolling 24 hours, including CLI uploads. Both ordinary
 and playlist intake share an estimated 8,500-unit daily worker budget with 1,600 units
 reserved for polling. Reads cost one unit, playlist edits and comment writes cost 50.
 Upload initiation uses the separate YouTube upload allowance. Charges persist before
 requests and reset at Pacific midnight. Actual project use may include other clients.
-Quota errors pause further API work until reset. On Windows install `tzdata` in the venv.
+An explicit uploadLimitExceeded response pauses conversions for 24 hours.
+Project quota errors pause further API work until reset. On Windows install `tzdata` in the venv.
 
 Authorize the KTV channel with `upload.py auth --channel CHANNEL_ID --renew --manage`.
 Save the worker configuration under work.

@@ -112,15 +112,34 @@ def page(db, request, videos, token="", error=None):
 
 
 def next_track(db, now):
-    # Least recently served author first, even across restarts and multiple lists.
+    # A comment containing a bundle of links is bulk work too.
     return db.execute("""
         WITH served AS (SELECT author,max(turn) AS last FROM requests
-                        WHERE phase!='collect' GROUP BY author)
-        SELECT r.*,t.id AS track,t.video FROM requests r JOIN served USING(author)
+                        WHERE phase!='collect' GROUP BY author),
+        ready AS (
+        SELECT r.*,t.id AS track,t.video,served.last AS last_turn,
+               (r.playlist OR EXISTS(SELECT 1 FROM requests p
+                 WHERE p.comment=r.comment AND p.id!=r.id)) AS bulk
+        FROM requests r JOIN served USING(author)
         JOIN tracks t ON t.request=r.id WHERE r.phase='ready' AND t.result IS NULL
         AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='wait:'||t.video
-                         AND CAST(s.value AS INTEGER)>?)
-        ORDER BY served.last,r.turn,r.id,t.id LIMIT 1""", (now,)).fetchone()
+                         AND CAST(s.value AS INTEGER)>?))
+        SELECT *,max(bulk) OVER () AS bulk_waiting FROM ready
+        ORDER BY (bulk=?) DESC,last_turn,turn,id,track LIMIT 1""",
+        (now, int(get(db, "single_streak") or 0) >= 3)).fetchone()
+
+
+def claim(db, now):
+    # Serialize selection with dashboard cancellations. The worker process lock
+    # guarantees one active consumer. Never hold a database lock during conversion.
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        item = next_track(db, now)
+        if item:
+            streak = int(get(db, "single_streak") or 0)
+            put(db, "single_streak", str(streak+1 if item["bulk_waiting"] and not item["bulk"] else 0))
+            put(db, "processing_track", str(item["track"]))
+        return item
 
 
 def finish(db, item, result, reason="", url="", flagged=False):
