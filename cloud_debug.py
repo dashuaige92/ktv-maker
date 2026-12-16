@@ -16,7 +16,7 @@ STATE = ROOT / "cloud-state.json"
 
 
 PREFIX = ["sudo", "-n", "-u", "ktv-debug", "-H", "--", "env", "-i",
-          "HOME=/var/lib/ktv-debug", "PATH=/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8"]
+          "HOME=/var/lib/ktv-debug", "PATH=/opt/ktv-debug/bin:/usr/local/bin:/usr/bin:/bin", "LANG=C.UTF-8"]
 CODEX = [*PREFIX, "/usr/local/bin/codex"]
 
 

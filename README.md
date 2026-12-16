@@ -367,7 +367,12 @@ installation. The private dashboard shows the numeric snapshot. Translation call
 Oracle's ktv-debug.timer starts a supervisor without model calls by default.
 Install the Codex CLI and sign in with the same ChatGPT subscription separately
 as the worker and as ktv-debug. Keep their homes and credentials separate.
-Run cloud_debug.py --check to verify the source handoff. Check the isolated
+Install the matching codex-code-mode-host beside codex. On Oracle Ubuntu,
+the debugger uses a root-owned, ktv-debug group-only copy of /usr/bin/bwrap
+at /opt/ktv-debug/bin/bwrap with the ktv-debug-bwrap AppArmor profile granting
+user namespaces to that binary only. Refresh the copy after bubblewrap updates.
+Keep system-wide user namespace restrictions enabled. Test a disposable edit
+after CLI or sandbox updates. Run cloud_debug.py --check to verify the source handoff. Check the isolated
 login and weekly meter before switching over. The supervisor uses a repo-scoped
 SSH publishing key. Set work/secrets/cloud-debug.json to
 `{"auth":"chatgpt","weekly_runs":30}` and disable the Windows incident relay
