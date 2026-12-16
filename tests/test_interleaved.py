@@ -52,7 +52,7 @@ class TestGuides(unittest.TestCase):
             ass += "\n".join(guides.events(index, cue, set(), "0:00:00.00", "0:00:03.00", 0)) + "\n"
         with TemporaryDirectory() as tmp:
             Path(tmp, "test.ass").write_text(ass, encoding="utf8")
-            pixels = subprocess.check_output(["ffmpeg", "-loglevel", "error", "-f", "lavfi",
+            pixels = subprocess.check_output(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi",
                 "-i", "color=black:s=1920x1080", "-vf", "ass=test.ass",
                 "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"], cwd=tmp)
         image = Image.frombytes("L", (1920, 1080), pixels)
