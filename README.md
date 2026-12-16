@@ -171,7 +171,7 @@ Single-link song comments get priority at the next track boundary. After three
 singles, one waiting bulk request gets a turn. Playlists and multi-link comments
 share the bulk class. Service rotates by author and then by request across restarts.
 
-The upload cap is 80 per rolling 24 hours, including CLI uploads. Both ordinary
+The upload cap is 50 per rolling 24 hours, including CLI uploads. Both ordinary
 and playlist intake share an estimated 8,500-unit daily worker budget with 1,600 units
 reserved for polling. Reads cost one unit, playlist edits and comment writes cost 50.
 Upload initiation uses the separate YouTube upload allowance. Charges persist before

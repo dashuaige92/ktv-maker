@@ -135,11 +135,11 @@ class BacklogTests(unittest.TestCase):
         self.api.inputs.append(comment("b", "https://youtu.be/otherSong01", "two"))
         self.cycle()
         self.assertEqual(self.calls[3], "otherSong01")
-        for _ in range(26):
+        for _ in range(16):
             self.cycle()
-        self.assertEqual(len(self.calls), 80)
+        self.assertEqual(len(self.calls), 50)
         self.cycle()
-        self.assertEqual(len(self.calls), 80)
+        self.assertEqual(len(self.calls), 50)
         for _ in range(5):
             self.day += 1
             self.uploads = 0
@@ -259,7 +259,7 @@ class BacklogTests(unittest.TestCase):
 
     def test_large_ordinary_burst(self):
         self.api.inputs = [comment("bulk", " ".join("https://youtu.be/" + v for v in self.ids[:101]), "a")]
-        self.uploads = 80
+        self.uploads = 50
         for _ in range(3):
             self.cycle()
         with self.db() as db:
