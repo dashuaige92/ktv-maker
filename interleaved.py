@@ -180,7 +180,9 @@ class Guides:
         prefix = ""
         clip = ""
         offset = 0
-        edge = left - 6
+        # Allow for fallback glyph widths and overhang at the outer edges.
+        # Interior breaks stay tight so backing vocals remain unswept.
+        edge = max(0, left - 32)
         for a, b, part, sung in sweep_parts(row["segments"], cue, backing):
             if not sung and clip:
                 yield event(3, pos + r"\1c&H6159FF&" + clip, line)
@@ -193,7 +195,7 @@ class Guides:
                 if not clip:
                     clip = rf"\clip({start},0,{start},1080)"
                     origin = start
-                target = edge + (12 if prefix == line else 0)
+                target = edge + (32 if prefix == line else 0)
                 clip += rf"\t({max(0,a-clock)},{max(1,b-clock)},\clip({origin},0,{target},1080))"
         if clip:
             yield event(3, pos + r"\1c&H6159FF&" + clip, line)

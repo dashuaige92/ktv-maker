@@ -426,6 +426,10 @@ def make_ass(cues: list[Cue], font_file: Path, font_override: str | None = None,
     for index, cue in enumerate(cues):
         previous_start = cues[index - 1].start if index else 0
         previous_row_end = cues[index - 2].end if index >= 2 else 0
+        # libass excludes the event end. Leave three 30 fps frames for a
+        # completed sweep, without delaying the next row beyond its onset.
+        if guides and index >= 2:
+            previous_row_end = min(cue.start, previous_row_end + 100)
         display_starts.append(max(previous_start, previous_row_end, cue.start - 5500))
 
     events = []

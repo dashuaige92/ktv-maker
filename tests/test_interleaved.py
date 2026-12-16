@@ -62,6 +62,26 @@ class TestGuides(unittest.TestCase):
             self.assertLessEqual(right, 1810)
             self.assertGreater(right-left, 1530)
 
+    @unittest.skipUnless(shutil.which("ffmpeg"), "requires FFmpeg")
+    def test_short_final_segment_is_visible_before_row_replacement(self):
+        from PIL import Image
+        cues = ktv.parse_lrc("[00:00.00]<00:00.00>Blue <00:00.99>sky<00:01.00>\n"
+                             "[00:01.00]Rain\n[00:02.00]Clouds\n[00:03.00]")
+        guides = interleaved.Guides(model=None)
+        ass = ktv.make_ass(cues, FONT, guides=guides)
+        self.assertEqual(guides.rows[0]["segments"][-1][:2], [990, 1000])
+        self.assertIn("Dialogue: 2,0:00:00.00,0:00:01.10,", ass)
+        self.assertIn("Dialogue: 2,0:00:01.10,", ass)
+        with TemporaryDirectory() as tmp:
+            Path(tmp, "test.ass").write_text(ass, encoding="utf8")
+            pixels = subprocess.check_output(["ffmpeg", "-nostdin", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=black:s=1920x1080:r=30",
+                "-vf", "setpts=PTS+31,ass=test.ass,crop=1920:80:0:410",
+                "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], cwd=tmp)
+        frame = Image.frombytes("RGB", (1920, 80), pixels)
+        self.assertGreater(frame.getchannel("R").getextrema()[1], 220)
+        self.assertLess(frame.getchannel("G").getextrema()[1], 200)
+
     def test_repeated_and_wrapped_rows(self):
         line = "青い空を見上げて歩こう" * 2
         cues = ktv.parse_lrc(f"[00:00.00]{line}\n[00:06.00]{line}\n[00:12.00]")
