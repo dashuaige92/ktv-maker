@@ -174,6 +174,8 @@ Use a song URL to replace one track, or a playlist URL to check every track in i
 
 With `--replace-upload`, the batch compares the rendered MP4 with the previous upload receipt. When it changes, the batch uploads the replacement, verifies processing and visibility, and deletes the previous video recorded for that song and channel. Without the flag, a completed song returns its saved link even after renderer or input changes. Resume an interrupted replacement with the same command.
 
+Run replacements on the worker host so the command can update the channel backlog and queue edits to existing request replies. On its next intake cycle the worker replaces the retired URL in matching single-song and playlist replies. It skips missing, ambiguous or manually edited replies. The channel's lyric comment on the new upload is handled separately. Both song boards show recorded events in the viewer's local time. Queue timestamps are available for tracks added after timestamp tracking began.
+
 ## Comment worker and internal backlog
 
 Run the scheduler on exactly one machine. The Linux ktv-intake timer handles scanning, imports, acknowledgments and replies every two minutes independently of the ktv-worker processing timer. Use `journalctl --user -u ktv-intake.service` to see polling. The services share the same SQLite state and quota meter with separate locks. The CLI defaults to both phases for a standalone run. Avoid manual combined runs alongside active timers. The worker polls published comments and replies

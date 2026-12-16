@@ -43,6 +43,9 @@ def open_db(root, channel):
         CREATE TABLE IF NOT EXISTS replies (
             id INTEGER PRIMARY KEY, request INTEGER, kind TEXT, body TEXT,
             baseline TEXT, sent INTEGER DEFAULT 0, UNIQUE(request,kind));
+        CREATE TABLE IF NOT EXISTS reply_edits (
+            id INTEGER PRIMARY KEY, reply INTEGER NOT NULL, old_url TEXT, new_url TEXT,
+            status TEXT DEFAULT 'pending', UNIQUE(reply,old_url));
         CREATE TABLE IF NOT EXISTS reported (track INTEGER PRIMARY KEY, request INTEGER);
         CREATE TABLE IF NOT EXISTS likes (comment TEXT PRIMARY KEY, sent INTEGER DEFAULT 0);
     """)
@@ -110,6 +113,22 @@ def reply(db, request, kind, body):
     if request["parent"]:
         db.execute("INSERT OR IGNORE INTO replies(request,kind,body) VALUES(?,?,?)",
                    (request["id"], kind, body))
+
+
+def replacement(db, video, old, new):
+    """Record the confirmed replacement and durable, per-reply URL edits together."""
+    if old == new:
+        return
+    with db:
+        db.execute("""UPDATE tracks SET url=? WHERE video=? AND result='completed' AND url=?""",
+                   (new, video, old))
+        # Include queued edits so consecutive replacements can be replayed in order.
+        db.execute("""INSERT OR IGNORE INTO reply_edits(reply,old_url,new_url)
+                      SELECT r.id,?,? FROM replies r JOIN tracks t ON r.request=t.request
+                      WHERE t.video=? AND t.result='completed' AND t.url=? AND
+                       (instr(r.body,?)>0 OR EXISTS (SELECT 1 FROM reply_edits e
+                        WHERE e.reply=r.id AND e.new_url=? AND e.status='pending'))""",
+                   (old, new, video, new, old, old))
 
 
 def page(db, request, videos, token="", error=None):

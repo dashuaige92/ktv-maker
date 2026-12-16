@@ -218,7 +218,59 @@ def expand(session, db, config):
         b.page(db, row, [v for v in videos if batch.VIDEO_ID.fullmatch(v)], data.get("nextPageToken"))
 
 
+def edit_replies(session, channel, db):
+    """Only edit a unique, unchanged reply posted by this channel in the original thread."""
+    for _ in range(3):
+        row = db.execute("""SELECT e.*, r.body,r.sent,r.baseline,q.parent FROM reply_edits e
+                            JOIN replies r ON r.id=e.reply JOIN requests q ON q.id=r.request
+                            WHERE e.status='pending' ORDER BY e.id LIMIT 1""").fetchone()
+        if not row:
+            return
+        before = row["body"]
+        after = before.replace(row["old_url"], row["new_url"])
+        status = "updated"
+        if before == after:
+            status = "skipped"
+        elif row["sent"] or row["baseline"] is not None:
+            try:
+                prior = set(json.loads(row["baseline"] or "[]"))
+                matches = {}
+                for reply in comment_pages(session, "comments", {"part":"snippet", "parentId":row["parent"]}):
+                    data = reply["snippet"]
+                    if (data.get("authorChannelId", {}).get("value") != channel
+                            or data.get("parentId") != row["parent"] or reply["id"] in prior):
+                        continue
+                    text = data.get("textOriginal")
+                    if text in (before, after):
+                        matches[reply["id"]] = text
+                if len(matches) == 1:
+                    key, text = next(iter(matches.items()))
+                    if text == before:
+                        api(session, "PUT", "comments", params={"part":"snippet"},
+                            json={"id":key, "snippet":{"textOriginal":after}})
+                elif not matches and not row["sent"]:
+                    # No reply reached YouTube before the original POST was interrupted.
+                    status = "unsent"
+                else:
+                    status = "skipped"
+            except YouTubeError as exc:
+                if not exc.comment_unavailable:
+                    LOG.warning("Replacement reply will retry: %s", exc)
+                    return
+                status = "skipped"
+        else:
+            status = "unsent"
+        with db:
+            if status == "skipped":
+                LOG.warning("No unique unchanged replacement reply for row %s", row["reply"])
+            else:
+                db.execute("UPDATE replies SET body=?,sent=?,baseline=NULL WHERE id=?",
+                           (after, int(status == "updated"), row["reply"]))
+            db.execute("UPDATE reply_edits SET status=? WHERE id=?", (status, row["id"]))
+
+
 def feedback(session, channel, db):
+    edit_replies(session, channel, db)
     # One reaction per comment and a durable reply outbox. Reconcile an interrupted
     # POST against replies already present before attempting another write.
     for row in db.execute("SELECT * FROM likes WHERE sent=0 ORDER BY rowid LIMIT 2").fetchall():
@@ -233,7 +285,8 @@ def feedback(session, channel, db):
             db.execute("UPDATE likes SET sent=1 WHERE comment=?", (row["comment"],))
     rows = db.execute("""SELECT replies.*,requests.parent FROM replies
                          JOIN requests ON requests.id=replies.request
-                         WHERE sent=0 ORDER BY replies.id LIMIT 3""").fetchall()
+                         WHERE sent=0 AND NOT EXISTS (SELECT 1 FROM reply_edits
+                            WHERE reply=replies.id AND status='pending') ORDER BY replies.id LIMIT 3""").fetchall()
     for row in rows:
         try:
             matching = {reply["id"] for reply in comment_pages(session, "comments", {
@@ -279,6 +332,8 @@ class AccountedSession:
             ("POST","playlistItems"): "Failed additions",
             ("DELETE","playlistItems"): "Failed removals",
         }.get((method, resource), "Other")
+        if (method, resource) == ("PUT","comments") and "textOriginal" in kwargs.get("json", {}).get("snippet", {}):
+            label = "Replacement replies"
         self.meter.charge(1 if method == "GET" else 50, self.source or label)
         response = self.session.request(method, url, **kwargs)
         if response.status_code in (403, 429) and any(

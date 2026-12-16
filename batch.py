@@ -356,6 +356,14 @@ def finish_replacement(state, pending, channel):
     run(ROOT / "upload.py", "retire", "--channel", channel, "--old", youtube_id(old["url"]),
         "--replacement", youtube_id(record["url"]), "--privacy", record["privacy"])
     save_json(state, json.dumps(record, ensure_ascii=False))
+    # A standalone CLI checkout may not have a worker database.
+    if (state.parent.parent / f"backlog-{channel}.sqlite3").exists():
+        from contextlib import closing
+        import backlog
+        import housekeeping
+        with closing(backlog.open_db(state.parent.parent, channel)) as db:
+            backlog.replacement(db, record["id"], old["url"], record["url"])
+        housekeeping.confirm(state.parent, channel, record)
     pending.unlink()
     return record
 
