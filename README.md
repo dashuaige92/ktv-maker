@@ -31,6 +31,29 @@ The renderer accepts UTF-8 line-timed and enhanced LRC. Enhanced lines use absol
 
 Reruns reuse a completed render when the audio, background, and generated subtitle track match. Failed encodes leave the final output path unset so the next run can retry.
 
+### Interleaved Japanese layout
+
+The local batch and standalone renderer default to `auto`. The renderer selects interleaving when more lyric cues have kana or Japanese readings than Chinese-only text. English-only lines do not vote. Pass `--layout classic` or `--layout interleaved` to the renderer, or set `layout` for a song in the batch options, to override this choice.
+
+The two groups alternate left and right. Each has a romaji sweep, a smaller static English translation, and the Japanese sweep with furigana. They share the renderer's wrapped rows and segment times. The output directory holds `guide.json` with the timed rows and `comment.txt` with the same words for posting. Romaji uses the available readings, Sudachi tokenization and pykakasi. Its timing inside a word is approximate. Astra (gpt-6.2-astra) receives the full ordered song with repeated rows and reviewed translations for context. Only missing Japanese rows need answers. Install pykakasi, SudachiPy and sudachidict-core locally.
+
+For a cache miss, explicitly choose one mode in the shell that runs KTV Maker. Both send lyrics to OpenAI and use the selected account's allowance. Leave the variable unset for offline-only use, including local replay.
+
+- Set $env:KTV_ASTRA_MODE = "codex" to use the local Codex CLI. Check codex login status and Astra access first. This uses a temporary read-only session.
+- Set $env:KTV_ASTRA_MODE = "api" and supply OPENAI_API_KEY through the environment for paid Responses API calls. There is no automatic switch between modes.
+
+Validated responses are stored under work/translations by model, prompt and song content. If a request is interrupted, review usage and the named .pending file before removing it to allow another attempt. Missing or invalid output blocks the render. Set `translations` in each song's options to a JSON object mapping exact wrapped original lines without ruby to English. An empty string suppresses that translation. The standalone equivalent is `--translations FILE.json`. Translation changes affect the render cache key.
+
+To rerender from disk, pass a single song URL for identification and a batch options file keyed by its video ID. This route only reads the supplied final timed lyrics and backing track, plus optional artwork and translations. It skips source downloads, alignment, splitting, uploads and comment posting. It rejects `--channel`. Existing upload receipts are untouched.
+
+~~~json
+{"abcdefghijk":{"lyrics":"examples/preview.lrc","backing":"work/demo.wav","layout":"interleaved","translations":{"夜の街を歩く":"I walk through the city at night."}}}
+~~~
+
+~~~powershell
+.venv/Scripts/python -X utf8 batch.py https://youtu.be/abcdefghijk --local-replay --options work/replay.json
+~~~
+
 ## Look up songs and prepare Japanese lyrics
 
 ```powershell
@@ -93,6 +116,14 @@ The authorization command opens Google consent in your browser and verifies the 
 Run the same command to resume an interrupted transfer or retrieve the recorded video link. If an upload session has expired, check YouTube Studio for an existing upload before starting another. Run `auth --renew` to request new Google consent.
 
 To change an existing video's visibility in place, authorize management with `auth --renew --manage`, then run `upload.py visibility VIDEO_ID --channel YOUR_YOUTUBE_CHANNEL_ID --privacy public`.
+
+### Local experiment with lyric comments
+
+New public and unlisted batch uploads and replacements save a comment draft and post it after the upload receipt is saved. The playlist worker waits for processing and accounts for the insert. Existing receipts without a draft, private uploads and standalone MP4 uploads are skipped. The comment requires management consent (`upload.py auth --channel YOUR_YOUTUBE_CHANNEL_ID --renew --manage`).
+
+The interleaved renderer supplies its own comment. In classic mode, provide a reviewed UTF-8 file through the song's `lyric_comment` option or let the batch derive the comment from the final LRC and available translations. Drafts outside 1–10,000 characters are skipped. Review the draft before opting into uploads when using custom text.
+
+The comment receipt lives in `work/playlist-jobs/lyric-comments/CHANNEL-VIDEO.json`. Rerun the batch for that song and channel to resume from a saved upload. A lost insert response triggers a lookup for a matching channel comment. If the result remains uncertain, inspect the video before clearing the sending receipt. Test locally with `.venv/Scripts/python -m unittest discover -s tests -p test_lyric_comment.py`.
 
 ## Run a song or playlist from PowerShell
 
@@ -362,3 +393,7 @@ videos, interrupt a claimed conversion or cancel a pending upload confirmation.
 Cancellation does not ban future submissions. The trusted boundary is access
 to the local SSH tunnel. Same-origin POSTs require the dashboard token.
 Keep port 8765 on loopback. Anyone with access to that tunnel can manage requests.
+
+### Oracle translation identity
+
+The playlist worker service selects Codex for Astra and removes API key variables. Before deploying, install Codex on the worker PATH and sign in as the worker user with the same ChatGPT account used by the Windows incident relay. Verify with `codex login status`. The check confirms the login method only. Windows sessions do not follow the deployment. Keep the isolated cloud debugger account separate. Cached and reviewed translations remain available without a login.

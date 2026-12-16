@@ -272,6 +272,7 @@ class AccountedSession:
             ("GET","comments"): "Reply checks",
             ("PUT","comments"): "Comment likes",
             ("POST","comments"): "Comment replies",
+            ("POST","commentThreads"): "Lyric comments",
             ("GET","videos"): "Video checks",
             ("GET","playlists"): "Playlist checks",
             ("GET","playlistItems"): "Playlist reads",
@@ -341,6 +342,7 @@ def process_backlog(session, config, options, db, meter):
                         db.execute("UPDATE requests SET turn=? WHERE id=?", (time.time_ns(), item["id"]))
                     LOG.info("Keeping %s in Queue until YouTube confirms processing", video)
                     continue
+                batch.lyric_comment.finish(job, channel, record, session, published)
                 if item["retry"] or (job / "failed-reason.json").exists():
                     if failed is None:
                         verify_playlists(session, channel, [failed_id])

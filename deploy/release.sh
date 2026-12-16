@@ -19,6 +19,9 @@ git archive "$1" | tar -x -C "$stage"
  cd "$stage"
  python -m pip check
  python -c 'import batch,playlist_worker,upload,split,align,lyric_timing,lyric_ocr'
+ # Check the worker's own ChatGPT sign-in and fonts before changing the live checkout.
+ env -u OPENAI_API_KEY -u CODEX_API_KEY PATH="$HOME/ktv-maker/.venv/bin:/usr/local/bin:/usr/bin:/bin" \
+   python -c 'import astra_lyrics,interleaved; interleaved.Guides(); astra_lyrics.require_chatgpt()'
  if test -d tests; then python -m unittest discover -s tests; fi
  systemd-analyze --user verify deploy/ktv-*.service deploy/ktv-*.timer
 )

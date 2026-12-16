@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 
 from filelock import FileLock
 
+import lyric_comment
 from artwork import source_cover
 from ktv import INLINE, KANA, audio_duration, file_digest, parse_lrc
 from lookup import music_video_credits, credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args
@@ -413,6 +414,31 @@ def enhance_lyrics(lyric, backing, duration, args, job):
     return revised, revised_timing, revised_flags, repairs
 
 
+def render_song(lyric, backing, backdrop, override, job):
+    options = ["--layout", override.get("layout", "auto")]
+    if "translations" in override:
+        data = json.dumps(override["translations"], ensure_ascii=False, sort_keys=True)
+        translations = job / ("translations-" + hashlib.sha256(data.encode()).hexdigest() + ".json")
+        save_json(translations, data)
+        options.extend(["--translations", translations])
+    return Path(run(ROOT / "ktv.py", "--audio", backing, "--lyrics", lyric,
+                    *backdrop, *options).splitlines()[-1])
+
+
+def replay(video_id, override, job):
+    """Replay the render stage only. Never enter intake, provider or upload paths."""
+    if not all(override.get(key) for key in ("lyrics", "backing")):
+        raise ValueError("Local replay needs lyrics and backing paths in --options")
+    backdrop = ["--no-background-library"]
+    for key in ("cover", "background"):
+        if override.get(key):
+            backdrop = ["--" + key, Path(override[key]).resolve(strict=True)]
+            break
+    video = render_song(Path(override["lyrics"]).resolve(strict=True),
+                        Path(override["backing"]).resolve(strict=True), backdrop, override, job)
+    return {"id": video_id, "status": "rendered", "video": str(video)}
+
+
 def process(video_id, args, override, job):
     state = job / ("upload-" + args.channel + ".json") if args.channel else None
     pending = state.with_suffix(".replacement.json") if state else None
@@ -468,7 +494,7 @@ def process(video_id, args, override, job):
     print(f"KTV_STAGE {video_id} Artwork", flush=True)
     backdrop = background_options(video_id, title, artist, override, job)
     print(f"KTV_STAGE {video_id} Render", flush=True)
-    video = Path(run(ROOT / "ktv.py", "--audio", backing, "--lyrics", lyric, *backdrop).splitlines()[-1])
+    video = render_song(lyric, backing, backdrop, override, job)
     record = {"id": video_id, "title": title, "status": "rendered",
               "video": str(video), "timing": timing}
     window = json.loads(video.with_name("end-screen.json").read_text(encoding="utf-8"))
@@ -480,6 +506,8 @@ def process(video_id, args, override, job):
     if repairs:
         record["repeat_repairs"] = repairs
     if state:
+        if video.with_name("comment.txt").is_file():
+            override = dict(override, lyric_comment=video.with_name("comment.txt"))
         record["privacy"] = args.privacy
         record["sha256"] = file_digest(video).hex()
         credit = f"{title} — {artist}" if artist else title
@@ -494,10 +522,12 @@ def process(video_id, args, override, job):
                 previous["sha256"] = prior_digest
                 save_json(state, json.dumps(previous, ensure_ascii=False))
                 return previous
+            record["lyric_comment"] = lyric_comment.prepare(job, lyric, override)
             transition = {"previous": previous, "replacement": record, "upload_title": upload_title}
             save_json(pending, json.dumps(transition, ensure_ascii=False))
             return finish_replacement(state, pending, args.channel)
         print(f"{title}: uploading as {args.privacy}", flush=True)
+        record["lyric_comment"] = lyric_comment.prepare(job, lyric, override)
         record = publish(record, upload_title, args.channel)
         save_json(state, json.dumps(record, ensure_ascii=False))
     return record
@@ -511,6 +541,8 @@ def main():
     parser.add_argument("--privacy", choices=VISIBILITIES, default=DEFAULT_VISIBILITY,
                         help="Visibility for new uploads (default: public)")
     parser.add_argument("--options", type=Path, help="JSON mapping of video IDs to lyric and credit overrides")
+    parser.add_argument("--local-replay", action="store_true",
+                        help="Render only the local backing and lyrics from --options")
     parser.add_argument("--nextfire", type=Path, help="Local NextFire model directory")
     parser.add_argument("--whisper-model", type=Path, help="Local Faster Whisper model directory")
     parser.add_argument("--chinese-model", type=Path, help="Local MMS_FA checkpoint")
@@ -518,6 +550,8 @@ def main():
     parser.add_argument("--replace-upload", action="store_true",
                         help="Replace a completed upload when the rendered MP4 changes")
     args = parser.parse_args()
+    if args.local_replay and (args.channel or not args.options or urlsplit(args.source).path == "/playlist"):
+        parser.error("--local-replay needs one source URL and --options, without --channel")
     if args.channel and not re.fullmatch(r"UC[A-Za-z0-9_-]{22}", args.channel):
         parser.error("Enter a valid YouTube channel ID")
     if args.replace_upload and not args.channel:
@@ -536,11 +570,16 @@ def main():
 
     results = []
     for track in tracks:
-        job = JOBS / track
+        job = (ROOT / "work" / "local-replay" if args.local_replay else JOBS) / track
         try:
             job.mkdir(parents=True, exist_ok=True)
             with FileLock(str(job / "job.lock"), timeout=0):
-                result = process(track, args, options.get(track, {}), job)
+                if args.local_replay:
+                    result = replay(track, options.get(track, {}), job)
+                else:
+                    result = process(track, args, options.get(track, {}), job)
+                if args.channel and result.get("url"):
+                    lyric_comment.finish(job, args.channel, result)
         except (OSError, ValueError, KeyError) as error:
             result = {"id": track, "status": "blocked", "reason": str(error)}
         print(json.dumps(result, ensure_ascii=False), flush=True)

@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from functools import cache
 import hashlib
 import json
-import json
 import math
 from pathlib import Path
 import re
@@ -384,7 +383,7 @@ def wrap_cue(cue: Cue, measure, *, widths=None, backing=None) -> list[Cue]:
 
 
 def make_ass(cues: list[Cue], font_file: Path, font_override: str | None = None,
-             chinese_font: Path = CHINESE_FONT) -> str:
+             chinese_font: Path = CHINESE_FONT, *, guides=None) -> str:
     from PIL import ImageFont
 
     main_face = ImageFont.truetype(str(font_file), 101)
@@ -421,6 +420,8 @@ def make_ass(cues: list[Cue], font_file: Path, font_override: str | None = None,
                          sum(widths[cursor:cursor + length])))
             cursor += length
     cues = [row for row, _, _, _, _ in rows]
+    if guides:
+        guides.prepare(cues)
     display_starts = []
     for index, cue in enumerate(cues):
         previous_start = cues[index - 1].start if index else 0
@@ -436,6 +437,9 @@ def make_ass(cues: list[Cue], font_file: Path, font_override: str | None = None,
         begin, finish = ass_time(display_start), ass_time(display_end)
         clock_start = display_start // 10 * 10
         row_y = 780 if index % 2 == 0 else 966
+        if guides:
+            row_y = 655 if index % 2 == 0 else 980
+            events.extend(guides.events(index, cue, backing, begin, finish, clock_start))
 
         x = 120 if index % 2 == 0 else 1800 - display_width
         clip_left = max(0, round(x) - 18)
@@ -544,11 +548,14 @@ def audio_duration(path: Path) -> float:
     return float(duration)
 
 
-def cover_backdrop(cover: Path, output: Path) -> None:
+def cover_backdrop(cover: Path, output: Path, *, interleaved=False) -> None:
     from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
     with Image.open(cover) as source:
         art = ImageOps.exif_transpose(source).convert("RGB")
+    if interleaved:
+        from interleaved import backdrop
+        return backdrop(art, output)
     # The blurred surround fills the canvas, while the intact cover stays above the sung rows.
     surround = ImageOps.fit(art, (480, 270), Image.Resampling.LANCZOS)
     surround = surround.filter(ImageFilter.GaussianBlur(19)).resize((1920, 1080), Image.Resampling.BICUBIC)
@@ -571,16 +578,28 @@ def render(args: argparse.Namespace) -> Path:
     font_file = args.font_file.resolve(strict=True)
     duration = audio_duration(audio)
     cues = parse_lrc(args.lyrics.read_text(encoding="utf-8-sig"), audio_end_ms=round(duration * 1000))
-    ass = make_ass(cues, font_file, args.font)
+    from interleaved import Guides, japanese_song
+    guides = None
+    layout = getattr(args, "layout", "auto")
+    if layout == "interleaved" or (layout == "auto" and japanese_song(cues)):
+        options = getattr(args, "translations", None)
+        translations = json.loads(options.read_text(encoding="utf-8-sig")) if options else {}
+        if not isinstance(translations, dict):
+            raise ValueError("Translations must map wrapped lyrics to English text")
+        guides = Guides(translations)
+    ass = make_ass(cues, font_file, args.font, guides=guides)
     window = end_screen_window(ass, duration)
     if window:
         begin = ass_time(round(window["start_seconds"] * 1000))
         end = ass_time(round(window["end_seconds"] * 1000))
+        prompt_y = 562 if guides else 755
         ass += (f"Dialogue: 2,{begin},{end},KTV,,0,0,0,,"
-                r"{\an5\pos(960,755)\fs68\1c&HFFFFFF&}Want to request a song?"
+                rf"{{\an5\pos(960,{prompt_y})\fs68\1c&HFFFFFF&}}Want to request a song?"
                 r"\N{\fs45}Comment a YouTube or YouTube Music link."
-                r"\N{\fs37}Like and subscribe for more karaoke." + "\n")
+                r"\N{\fs37}Like and subscribe for more karaoke!" + "\n")
     digest = hashlib.sha256(b"ktv-render-v5\0" + audio_hash)
+    if guides:
+        digest.update(b"interleaved-v1")
     if cover:
         digest.update(b"cover-backdrop-v1\0" + file_digest(cover))
     else:
@@ -591,6 +610,9 @@ def render(args: argparse.Namespace) -> Path:
     job = args.work_dir.resolve() / digest.hexdigest()
     job.mkdir(parents=True, exist_ok=True)
     (job / "end-screen.json").write_text(json.dumps(window), encoding="utf-8")
+    if guides:
+        (job / "guide.json").write_text(json.dumps(guides.rows, ensure_ascii=False, indent=2), encoding="utf-8")
+        (job / "comment.txt").write_text(guides.comment(), encoding="utf-8")
     output = job / "karaoke.mp4"
     if output.is_file() and output.stat().st_size:
         return output
@@ -612,7 +634,7 @@ def render(args: argparse.Namespace) -> Path:
     with tempfile.TemporaryDirectory(dir=job) as folder:
         scratch = Path(folder)
         if cover:
-            cover_backdrop(cover, scratch / "cover.png")
+            cover_backdrop(cover, scratch / "cover.png", interleaved=bool(guides))
             video_input = ["-framerate", "30", "-i", "cover.png"]
             filters = "format=yuv420p,loop=loop=-1:size=1:start=0,setpts=N/(30*TB)," + filters
         fonts_dir = scratch / "fonts"
@@ -639,6 +661,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--audio", required=True, type=Path, help="Karaoke backing track")
     parser.add_argument("--lyrics", required=True, type=Path, help="UTF-8 line-level or enhanced LRC")
+    parser.add_argument("--layout", choices=("auto", "classic", "interleaved"), default="auto")
+    parser.add_argument("--translations", type=Path, help="JSON mapping wrapped lyric lines to English")
     artwork = parser.add_mutually_exclusive_group()
     artwork.add_argument("--background", type=Path, help="Optional video or still photo")
     artwork.add_argument("--cover", type=Path, help="Album artwork to frame above the lyrics")

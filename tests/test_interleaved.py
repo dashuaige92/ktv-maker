@@ -1,0 +1,111 @@
+import argparse
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import batch
+import interleaved
+import ktv
+
+
+FONT = Path(ktv.__file__).parent / "fonts/ZenOldMincho-Black.ttf"
+SONG = ("[00:00.00]<00:00.20>｜夜空《よぞら》<00:01.00>に<00:01.50>｜星《ほし》<00:02.30>\n"
+        "[00:02.50]だって朝が来る\n[00:05.00]")
+
+
+class TestGuides(unittest.TestCase):
+    def test_language_and_classic(self):
+        self.assertTrue(interleaved.japanese_song(ktv.parse_lrc(SONG)))
+        for text in ("[00:00.00]星光照亮天空", "[00:00.00]Sing with me"):
+            self.assertFalse(interleaved.japanese_song(ktv.parse_lrc(text)))
+        ass = ktv.make_ass(ktv.parse_lrc(SONG), FONT)
+        self.assertNotIn("Dialogue: 3,", ass)
+        self.assertIn(",780)", ass)
+
+    def test_row_positions_timing_and_comment(self):
+        guides = interleaved.Guides({"夜空に星": "Stars in the sky"}, model=None)
+        ass = ktv.make_ass(ktv.parse_lrc(SONG), FONT, guides=guides)
+        self.assertIn(r"\pos(120,449)", ass)
+        self.assertIn(",774)", ass)
+        self.assertIn(",655)", ass)
+        self.assertIn(",980)", ass)
+        self.assertIn(r"\t(200,1000,", ass)
+        self.assertEqual(guides.rows[0]["segments"][-1][:2], [1500, 2300])
+        self.assertIn("Stars in the sky\n夜空に星", guides.comment())
+        self.assertNotIn("《", guides.comment())
+        self.assertIn("datte", guides.rows[1]["romaji"].replace(" ", ""))
+
+    def test_repeated_and_wrapped_rows(self):
+        line = "青い空を見上げて歩こう" * 2
+        cues = ktv.parse_lrc(f"[00:00.00]{line}\n[00:06.00]{line}\n[00:12.00]")
+        guides = interleaved.Guides(model=None)
+        ktv.make_ass(cues, FONT, guides=guides)
+        self.assertGreater(len(guides.rows), 2)
+        self.assertEqual("".join(r["original"] for r in guides.rows), line * 2)
+        self.assertEqual(len(guides.rows), len(guides.comment().split("\n\n")))
+
+    def test_translate_only_missing_unique_rows(self):
+        cues = ktv.parse_lrc("[00:00.00]夜だ\n[00:02.00]夜だ\n[00:04.00]朝だ\n[00:06.00]Hello")
+        guides = interleaved.Guides({"夜だ": "Night"})
+        with patch.object(interleaved, "translate", return_value={"朝だ": "Morning"}) as translate:
+            guides.prepare(cues)
+            translate.assert_called_once_with(["夜だ", "夜だ", "朝だ", "Hello"], ["朝だ"], {"夜だ": "Night"})
+        self.assertEqual(guides.comment().count("Night"), 2)
+        self.assertEqual(guides.comment().count("Hello"), 1)
+        self.assertIn("Morning", guides.comment())
+
+    def test_invalid_ass_and_backing(self):
+        cues = ktv.parse_lrc("[00:00.00]青い空\n[00:02.00](はい)\n[00:04.00]")
+        with self.assertRaises(ValueError):
+            interleaved.Guides({"青い空": r"{\pos(1,1)}"}, model=None).prepare(cues)
+        guides = interleaved.Guides(model=None)
+        ass = ktv.make_ass(cues, FONT, guides=guides)
+        self.assertFalse(any("Dialogue: 3," in line and ",774)" in line for line in ass.splitlines()))
+
+    def test_mixed_backing_keeps_lead_sweep(self):
+        cue = ktv.parse_lrc("[00:00.00]歌う (はい) 歌う\n[00:04.00]")[0]
+        backing = ktv.backing_units(ktv.lyric_units(cue.segments[0][2]))
+        parts = interleaved.sweep_parts([[0, 4000, "utau (hai) utau"]], cue, backing)
+        self.assertEqual(list(parts), [(0, 2000, "utau ", True), (2000, 2000, "(hai)", False),
+                                       (2000, 4000, " utau", True)])
+
+    def test_replay_does_not_call_intake(self):
+        with TemporaryDirectory() as folder:
+            job = Path(folder)
+            lyric = job / "song.lrc"
+            lyric.write_text(SONG, encoding="utf8")
+            audio = job / "demo.wav"
+            audio.touch()
+            with patch.object(batch, "run", return_value=str(job / "karaoke.mp4")) as run:
+                result = batch.replay("abcdefghijk", {"lyrics": lyric, "backing": audio}, job)
+                self.assertEqual(result["status"], "rendered")
+                run.assert_called_once()
+                self.assertEqual(run.call_args.args[0].name, "ktv.py")
+
+    def test_encode_retry_and_cache(self):
+        with TemporaryDirectory() as folder:
+            job = Path(folder)
+            lyric = job / "song.lrc"
+            lyric.write_text(SONG, encoding="utf8")
+            audio = job / "demo.wav"
+            audio.write_bytes(b"mock audio")
+            translations = job / "translations.json"
+            translations.write_text(json.dumps({"夜空に星": "Sky", "だって朝が来る": "Morning"}))
+            args = argparse.Namespace(lyrics=lyric, audio=audio, work_dir=job, background=None,
+                                      cover=None, background_library=None, font_file=FONT, font=None,
+                                      translations=translations)
+            with patch.object(ktv, "audio_duration", return_value=5), patch.object(subprocess, "run") as encode:
+                encode.side_effect = subprocess.CalledProcessError(1, "ffmpeg")
+                with self.assertRaises(subprocess.CalledProcessError):
+                    ktv.render(args)
+                self.assertFalse(list(job.rglob("karaoke.mp4")))
+                encode.side_effect = lambda cmd, **kw: (kw["cwd"] / "karaoke.mp4").write_bytes(b"render")
+                video = ktv.render(args)
+                self.assertEqual(ktv.render(args), video)
+                self.assertEqual(encode.call_count, 2)
+                self.assertIn("Morning", video.with_name("comment.txt").read_text(encoding="utf8"))
+                translations.write_text(json.dumps({"夜空に星": "Sky", "だって朝が来る": "Dawn"}))
+                self.assertNotEqual(ktv.render(args), video)
