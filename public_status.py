@@ -58,9 +58,13 @@ def main():
         save_json(path, json.dumps(dict(at=int(data["at"]),songs=songs), ensure_ascii=False))
     (folder/"index.html").write_text(html,encoding="utf-8")
     (folder/".nojekyll").touch()
-    git("add","--","status.json","index.html",".nojekyll")
+    pages = ("privacy.html", "terms.html")
+    for page in pages:
+        (folder / page).write_bytes(Path(page).read_bytes())
+    files = ("status.json", "index.html", ".nojekyll", *pages)
+    git("add", "--", *files)
     if git("diff","--cached","--name-only"):
-        git("commit","-m","Refresh public song board","--","status.json","index.html",".nojekyll")
+        git("commit","-m","Refresh public song board","--", *files)
     if git("rev-list","--count","origin/main..HEAD")!="0":
         git("push","origin","HEAD:main")
 
