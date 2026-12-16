@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>KTV Maker · Song requests</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f6f6;color:#102c35;font:15px/1.5 system-ui,sans-serif}
+main{max-width:1040px;padding:26px 5%;margin:auto}header,nav,.line{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header{margin-bottom:26px;font-weight:750;font-size:19px}a{font-weight:650;color:#096958;text-decoration:none;font-size:14px}a:hover{text-decoration:underline}
+.logo{background:#0d7869;border-radius:10px;padding:8px;vertical-align:middle;margin-right:10px}
+section{background:#12323d;color:white;border-radius:18px;padding:clamp(20px,5vw,42px);position:relative;overflow:hidden}
+h1{letter-spacing:-1.3px;font-size:clamp(30px,5vw,44px);line-height:1.15;margin:0 0 10px}
+section p{margin:0;color:#d3e4e6;max-width:490px}section a{color:#97ebd4}section div{position:relative}
+#wave{position:absolute;right:16px;top:0;height:100%;width:30%;color:#52d5b6;opacity:.65}
+nav{margin:20px 0 16px}button,input{font:inherit;border:1px solid #d3dfe0;border-radius:10px;background:white;color:inherit;padding:10px 13px}
+button{flex:1;cursor:pointer;text-align:left;font-size:14px;white-space:nowrap}button b{display:block;font-size:24px}button[aria-pressed=true]{border-color:#087464;background:#e2f6f0;color:#075d51}
+input{min-width:210px;max-width:100%;width:42%}small,footer{color:#506871;font-size:13px}
+#list{background:white;border:1px solid #dce4e4;border-radius:14px;overflow:hidden;margin:16px 0}
+details+details{border-top:1px solid #e7eded}summary{display:grid;grid-template-columns:1fr auto 16px;gap:18px;align-items:center;padding:15px 20px;cursor:pointer;list-style:none}
+summary:hover,details[open]{background:#f8fbfb}summary:after{content:'＋'}details[open] summary:after{content:'−'}
+strong{display:block;overflow-wrap:anywhere}span{display:inline-block;font-weight:650;font-size:13px;background:#edf0fb;border-radius:7px;padding:5px 10px}
+.Completed{background:#def6eb;color:#085937}.Failed,.Rejected{background:#ffebe6;color:#923e2b}.Processing,.YouTube{background:#fff0cf;color:#854408}
+.info{padding:0 20px 18px}.info p{margin:8px 0}.times{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.times small{padding:7px 10px;background:white;border:1px solid #e2e9e9;border-radius:7px}
+footer{margin-bottom:40px}#empty{padding:24px}
+@media(max-width:760px){#wave{display:none}nav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}button{padding:8px;font-size:12px}input{width:100%}summary{gap:6px;padding:13px}.info{padding:0 13px 14px}}
+</style></head>
+<body><main><header><div><svg class="logo" width="37" height="37" viewBox="0 0 24 24"><path stroke="white" stroke-linecap="round" stroke-width="3" d="M3 10v5m6-12v18m6-14v10m6-8v5"/></svg>KTV Maker</div><a href="https://www.youtube.com/channel/UCjBXg0a-MVznUCQw0HNZHZA">YouTube channel ↗</a></header>
+<section><svg id="wave" aria-hidden="true" viewBox="0 0 300 160"></svg><div><h1>Song requests</h1><p>Find your song, check its progress or open the finished karaoke video. To request a song, comment with a YouTube link on any KTV Maker video.</p></div></section>
+<nav id="tabs" aria-label="Filter requests"></nav>
+<div class="line"><input type="search" id="search" placeholder="Search songs or YouTube links" aria-label="Search songs or YouTube links"><small id="stamp" role="status">Loading song list…</small></div>
+<div id="list"></div><footer>Updates about every 10 minutes when requests change. Times reflect recorded processing stages and exclude queue time. Select a song for details.</footer>
+</main><script>
+const $=id=>document.getElementById(id), make=(tag,text,cls)=>{let e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e};
+for(let i=0;i<35;i++){let y=5+Math.abs(Math.sin(i*.43)*Math.sin(i*.13))*66,b=document.createElementNS('http://www.w3.org/2000/svg','rect');for(let [k,v] of Object.entries({x:i*8.6,y:80-y,width:4,height:y*2,rx:2,fill:'currentColor'}))b.setAttribute(k,v);$('wave').append(b)}
+let songs=[],tab='All';
+const names={All:'All songs',Queued:'Queued',Processing:'Processing',YouTube:'Confirming',Completed:'Ready',Failed:'Failed',Deferred:'Deferred',Rejected:'Rejected'};
+const order=['Processing','Queued','YouTube','Deferred','Failed','Rejected','Completed'];
+function link(v,label){let a=make('a',label);a.href='https://youtu.be/'+v;return a}
+function render(){
+ let opened=new Set([...document.querySelectorAll('details[open]')].map(e=>e.id));
+ $('tabs').replaceChildren();
+ for(const [key,label] of Object.entries(names)){
+  let count=songs.filter(s=>key==='All'||s.status===key).length;
+  if(!count&&['Deferred','Rejected'].includes(key))continue;
+  let b=make('button',label);b.append(make('b',count));b.setAttribute('aria-pressed',key===tab);b.onclick=()=>{tab=key;render()};$('tabs').append(b)
+ }
+ const query=$('search').value.trim().toLowerCase();
+ $('list').replaceChildren();
+ for(let s of songs){
+  if(tab!=='All'&&s.status!==tab)continue;
+  if(!(s.title+' '+s.id).toLowerCase().includes(query)&&!query.includes(s.id.toLowerCase()))continue;
+  let row=make('details'),sum=make('summary'),head=make('div'),info=make('div',null,'info');
+  row.id=s.id;row.open=opened.has(s.id);head.append(make('strong',s.title),make('small',s.id+(s.recovered?' · Recovered after retry':'')));
+  sum.append(head,make('span',s.stage||names[s.status],s.status));info.append(link(s.id,'Original song ↗'));
+  if(s.upload)info.append('　',link(s.upload,'Play karaoke ↗'));
+  if(s.issue)info.append(make('p',s.issue));
+  if(s.status==='YouTube')info.append(make('p','Waiting for YouTube to confirm processing.'));
+  if(s.status==='Rejected')info.append(make('p','The recording exceeds the 10-minute limit.'));
+  let times=make('div',null,'times');
+  for(let [name,t] of Object.entries(s.times||{}))times.append(make('small',name+' · '+(t<1?'<1s':(t>=60?Math.floor(t/60)+'m ':'')+t%60+'s')));
+  info.append(times);row.append(sum,info);$('list').append(row)
+ }
+ if(!$('list').childElementCount){let empty=make('div','No songs match this view.');empty.id='empty';$('list').append(empty)}
+}
+async function refresh(){try{let r=await fetch('./status.json',{cache:'no-cache'});if(!r.ok)throw Error();let d=await r.json();songs=d.songs.sort((a,b)=>order.indexOf(a.status)-order.indexOf(b.status));render();$('stamp').textContent=(Date.now()/1000-d.at>10800?'Possibly stale · ':'Updated ')+new Date(d.at*1000).toLocaleString()}catch{$('stamp').textContent='Could not refresh. Please try again later.'}}
+$('search').oninput=render;refresh();setInterval(refresh,120000)
+</script></body></html>

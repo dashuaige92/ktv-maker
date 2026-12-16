@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish public KTV song board
+ConditionPathExists=%h/ktv-status/.git
+After=ktv-monitor.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/ktv-maker
+ExecStart=%h/ktv-maker/.venv/bin/python public_status.py
+UMask=0077
+NoNewPrivileges=yes

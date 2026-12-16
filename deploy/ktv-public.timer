@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh KTV public board when songs change
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target

@@ -339,3 +339,11 @@ Remove the file before returning to Windows. Keep the local media worker disable
 The cloud supervisor ignores already-retried failures. Monitor ktv-debug.service
 and the private operations repository. The latter uses its own SSH key, changed
 incident snapshots and a GitHub Actions workflow for issue updates.
+
+## Public song requests
+
+https://dashuaige92.github.io/ktv-maker-status/ shows the public song list.
+Oracle checks for changes every ten minutes using ktv-public.timer. A dedicated
+deploy key can write only to the separate public site repository. The publisher
+builds a new object from allowed fields in public_status.py. Never publish
+work/dashboard.json, the private dashboard HTML or the operations repository.
