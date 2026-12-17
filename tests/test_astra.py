@@ -19,6 +19,20 @@ class AstraTests(unittest.TestCase):
     @patch.dict(os.environ, KTV_ASTRA_MODE="codex")
     @patch("astra_lyrics.require_chatgpt", new=lambda: None)
     @patch("astra_lyrics.codex_rows", return_value=[{"id": 1, "english": "Night"}])
+    def test_migration(self, call):
+        with patch.object(a, "MODEL", a.LEGACY):
+            self.run_song()
+        with patch.object(a, "MODEL", "gpt-6.2-sol"):
+            self.assertEqual(self.run_song(), {"夜": "Night"})
+            old = next(self.cache.glob("*.json"))
+            old.rename(old.with_suffix(".pending"))
+            with self.assertRaisesRegex(ValueError, "Unconfirmed"):
+                self.run_song()
+        call.assert_called_once()
+
+    @patch.dict(os.environ, KTV_ASTRA_MODE="codex")
+    @patch("astra_lyrics.require_chatgpt", new=lambda: None)
+    @patch("astra_lyrics.codex_rows", return_value=[{"id": 1, "english": "Night"}])
     def test_context_and_replay(self, call):
         self.assertEqual(self.run_song(), {"夜": "Night"})
         self.run_song()

@@ -10,6 +10,7 @@ from monitor import read, ROOT, ID
 from upload import save_json
 import re
 from weekly import guard, QuotaPaused
+from inference_usage import record
 
 CONFIG = ROOT / "secrets/cloud-debug.json"
 STATE = ROOT / "cloud-state.json"
@@ -78,6 +79,7 @@ def main():
             save_json(STATE, json.dumps(state))
             status("Investigating", state)
             output = isolated(repo, prompt)
+            record("debugger", output.get("usage"))
         state["usage"] = output.get("usage", {})
         save_json(STATE, json.dumps(state))
         files = output["files"]

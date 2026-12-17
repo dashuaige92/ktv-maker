@@ -1,0 +1,21 @@
+# KTV Maker handoff
+
+Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
+
+## Start here
+
+- Check `git status -sb` and the current issue. On the maintainer PC from the repo root, run `./work/oracle.ps1` in PowerShell 7 for a read-only summary. This local helper is deliberately ignored. Elsewhere use `./deploy/status.ps1 -Server user@host` with the appropriate identity and pinned host file.
+- The summary shows the deployed revision, systemd state, dashboard age, backlog, rolling uploads, remaining API units, catalogue and recorded 24h inference totals. A oneshot service can be activating while processing and inactive between runs. Check its timer first.
+- For an accepted change on the maintainer PC, review and stage only intended files and run `./work/oracle.ps1 -Message "Summary (#issue)"`. This wraps deploy/publish.ps1. Verify the exact SHA and next cycle. If the worker lock times out, retry the same clean revision when idle. Never start a competing local worker.
+
+## Production map
+
+- Oracle ARM runs user systemd timers. playlist_worker.py handles comment intake and processing separately. backlog.py owns request state. Only Failed remains a YouTube workflow playlist. Normal requests take priority over catalogue.py. Leave periodic checks to timers. For diagnosis request short filtered logs, never entire journals or credential files.
+- batch.py coordinates cached song jobs under work/playlist-jobs. Preserve receipts, pending markers and locks. Check before calling paid services. Keep the 10-minute source limit and rolling 50 uploads per 24h.
+- Use the interleaved layout for Japanese with romaji and English. Chinese uses pinyin. Keep backing vocals, fixed-size phrase breaks and artwork. See README for alignment, lyric fallback and preview commands.
+- Public uploads are the default. --reupload preserves the original and appends (deprecated) after success. --replace-upload deletes the old copy. Never substitute one on retry. Issue #53 tracks the 42-song layout migration. Check its live state before touching it. Exclusions are Chinese songs and the already updated Go Wild.
+- astra_lyrics.py uses a separate ChatGPT login from isolated_debug.py. The worker selects GPT-6.2 Sol for new translations and reuses Astra receipts. The debugger guard measures shared weekly changes around repairs only. No paid API fallback.
+
+## Usage
+
+inference_usage.py reads private work/inference.jsonl. It logs numeric CLI receipts going forward, never lyrics or model responses. Cached translations do not invoke Codex. Missing fields count as incomplete. Crashes before logging can go uncounted. Token counts do not measure subscription percentages. Local desktop usage is separate from this report.

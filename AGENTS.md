@@ -1,5 +1,7 @@
 # Working on KTV Maker
 
+Start with PROJECT_STATE.md. Prefer the bounded status command and targeted README sections. Keep durable changes in the handoff and avoid repeated status polling.
+
 - Read the pipeline design in README.md and take one scoped issue at a time. Record the input contract and acceptance checks on the issue before implementing a new stage.
 - Use a separate branch or worktree per issue. Keep pull requests small and mention the stage touched, how to reproduce the check, and which external calls were mocked or exercised.
 - Run the local preview from README.md for rendering changes. Exercise both the success path and an interrupted or repeated run for state changes.
