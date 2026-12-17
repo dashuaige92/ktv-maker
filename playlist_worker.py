@@ -437,6 +437,8 @@ def run_cycle(session, config, options, mode="both"):
                 LOG.warning("YouTube project quota exhausted, waiting for Pacific midnight")
                 return
             if mode == "process" and b.next_track(db, int(time.time())) is None:
+                from catalogue import run_one
+                run_one(config, db, meter, session)
                 LOG.info("No ready tracks")
                 return
             verify_channel(session, channel)

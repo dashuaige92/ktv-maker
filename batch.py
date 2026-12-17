@@ -341,8 +341,10 @@ def publish(record, upload_title, channel, previous=None):
     return dict(record, status="uploaded", url=url)
 
 
-def finish_replacement(state, pending, channel):
+def finish_replacement(state, pending, channel, *, preserve=False):
     transition = json.loads(pending.read_text(encoding="utf-8"))
+    if transition.get("preserve", False) is not preserve:
+        raise ValueError("Pending upload mode differs. Resume with the original flag.")
     old = transition["previous"]
     record = transition["replacement"]
     record.setdefault("privacy", "private")  # Pending replacements created before visibility was recorded.
@@ -353,8 +355,12 @@ def finish_replacement(state, pending, channel):
         transition["replacement"] = record
         save_json(pending, json.dumps(transition, ensure_ascii=False))
     print(f"{record['title']}: replacement uploaded at {record['url']}", flush=True)
+    if preserve:
+        archive = state.parent / ("previous-" + channel + "-" + youtube_id(old["url"]) + ".json")
+        save_json(archive, json.dumps(old, ensure_ascii=False))
     run(ROOT / "upload.py", "retire", "--channel", channel, "--old", youtube_id(old["url"]),
-        "--replacement", youtube_id(record["url"]), "--privacy", record["privacy"])
+        "--replacement", youtube_id(record["url"]), "--privacy", record["privacy"],
+        *(["--preserve"] if preserve else []))
     save_json(state, json.dumps(record, ensure_ascii=False))
     # A standalone CLI checkout may not have a worker database.
     if (state.parent.parent / f"backlog-{channel}.sqlite3").exists():
@@ -451,14 +457,15 @@ def replay(video_id, override, job):
 def process(video_id, args, override, job):
     state = job / ("upload-" + args.channel + ".json") if args.channel else None
     pending = state.with_suffix(".replacement.json") if state else None
+    preserve = getattr(args, "reupload", False)
     if pending and pending.is_file():
-        if not args.replace_upload:
-            raise ValueError("A replacement is pending. Rerun with --replace-upload to finish it.")
-        return finish_replacement(state, pending, args.channel)
+        if not (args.replace_upload or preserve):
+            raise ValueError("A replacement is pending. Rerun with the original replacement flag to finish it.")
+        return finish_replacement(state, pending, args.channel, preserve=preserve)
     previous = None
     if state and state.is_file():
         previous = json.loads(state.read_text(encoding="utf-8"))
-        if not args.replace_upload:
+        if not (args.replace_upload or preserve):
             return previous
 
     (job / "sweep-review.json").unlink(missing_ok=True)
@@ -532,9 +539,9 @@ def process(video_id, args, override, job):
                 save_json(state, json.dumps(previous, ensure_ascii=False))
                 return previous
             record["lyric_comment"] = lyric_comment.prepare(job, lyric, override)
-            transition = {"previous": previous, "replacement": record, "upload_title": upload_title}
+            transition = {"preserve": preserve, "previous": previous, "replacement": record, "upload_title": upload_title}
             save_json(pending, json.dumps(transition, ensure_ascii=False))
-            return finish_replacement(state, pending, args.channel)
+            return finish_replacement(state, pending, args.channel, preserve=preserve)
         print(f"{title}: uploading as {args.privacy}", flush=True)
         record["lyric_comment"] = lyric_comment.prepare(job, lyric, override)
         record = publish(record, upload_title, args.channel)
@@ -556,15 +563,18 @@ def main():
     parser.add_argument("--whisper-model", type=Path, help="Local Faster Whisper model directory")
     parser.add_argument("--chinese-model", type=Path, help="Local MMS_FA checkpoint")
     parser.add_argument("--retry-failed-splits", action="store_true")
-    parser.add_argument("--replace-upload", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--reupload", action="store_true",
+                      help="Upload a changed render and append (deprecated) to the prior video title")
+    mode.add_argument("--replace-upload", action="store_true",
                         help="Replace a completed upload when the rendered MP4 changes")
     args = parser.parse_args()
     if args.local_replay and (args.channel or not args.options or urlsplit(args.source).path == "/playlist"):
         parser.error("--local-replay needs one source URL and --options, without --channel")
     if args.channel and not re.fullmatch(r"UC[A-Za-z0-9_-]{22}", args.channel):
         parser.error("Enter a valid YouTube channel ID")
-    if args.replace_upload and not args.channel:
-        parser.error("--replace-upload requires --channel")
+    if (args.replace_upload or args.reupload) and not args.channel:
+        parser.error("Replacement uploads require --channel")
     try:
         options_text = args.options.read_text(encoding="utf-8-sig") if args.options else "{}"
         options = json.loads(options_text)

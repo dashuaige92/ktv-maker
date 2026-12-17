@@ -172,6 +172,10 @@ Use a song URL to replace one track, or a playlist URL to check every track in i
 .venv/Scripts/python batch.py "https://music.youtube.com/watch?v=VIDEO_ID" --channel YOUR_YOUTUBE_CHANNEL_ID --options work/playlist-options.json --replace-upload
 ```
 
+Use `--reupload` in place of `--replace-upload` to keep the previous upload, its URL, comments and visibility. Once the new video is processed at the requested visibility, the batch appends ` (deprecated)` to the old title once. It saves the old receipt as `previous-CHANNEL-VIDEO.json`. Resume interruptions with the same flag. Unchanged renders are skipped.
+
+The Oracle worker can run one preserved reupload per idle processing cycle from `work/playlist-jobs/reupload-CHANNEL.json`. The manifest has an explicit `active` boolean and a `songs` object keyed by source video ID. Each entry needs the exact public `previous` URL and an `options` object. The migration forces interleaved layout and requires cached stems. Check the manifest for completion URLs or blocked entries. Set active to false between cycles to pause. No manifest means no catalogue processing.
+
 With `--replace-upload`, the batch compares the rendered MP4 with the previous upload receipt. When it changes, the batch uploads the replacement, verifies processing and visibility, and deletes the previous video recorded for that song and channel. Without the flag, a completed song returns its saved link even after renderer or input changes. Resume an interrupted replacement with the same command.
 
 Run replacements on the worker host so the command can update the channel backlog and queue edits to existing request replies. On its next intake cycle the worker replaces the retired URL in matching single-song and playlist replies. It skips missing, ambiguous or manually edited replies. The channel's lyric comment on the new upload is handled separately. Both song boards show recorded events in the viewer's local time. Queue timestamps are available for tracks added after timestamp tracking began.

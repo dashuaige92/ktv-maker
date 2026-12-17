@@ -294,7 +294,27 @@ def set_visibility(session, channel, video_id, privacy):
         raise ValueError(f"YouTube did not set this video to {privacy}")
 
 
-def retire_video(session, channel, old_id, new_id, privacy=None):
+def deprecate(session, item):
+    suffix = " (deprecated)"
+    snippet = item["snippet"]
+    title = snippet["title"]
+    if title.rstrip().lower().endswith(suffix):
+        return
+    if len(title + suffix) > 100:
+        raise ValueError("Previous title is too long to append (deprecated) without truncation")
+    fields = ("categoryId", "description", "tags", "defaultLanguage", "defaultAudioLanguage")
+    update = {key: snippet[key] for key in fields if key in snippet}
+    update["title"] = title + suffix
+    response = session.put(VIDEOS_URL, params={"part": "snippet"},
+                           json={"id": item["id"], "snippet": update},
+                           timeout=30, allow_redirects=False)
+    if response.status_code != 200:
+        raise ValueError(f"YouTube title update returned {api_diagnostic(response)}")
+    if response.json()["snippet"]["title"] != update["title"]:
+        raise ValueError("YouTube did not confirm the deprecated title")
+
+
+def retire_video(session, channel, old_id, new_id, privacy=None, *, preserve=False):
     if old_id == new_id:
         raise ValueError("Replacement and old video IDs must differ")
     for _ in range(20):
@@ -312,7 +332,12 @@ def retire_video(session, channel, old_id, new_id, privacy=None):
     else:
         raise ValueError("The replacement is still processing. Rerun to finish the replacement.")
 
-    if owned_video(session, channel, old_id) is None:
+    old = owned_video(session, channel, old_id)
+    if preserve:
+        if not old:
+            raise ValueError("Cannot mark the previous upload deprecated because it is missing")
+        return deprecate(session, old)
+    if old is None:
         return
     response = session.delete(VIDEOS_URL, params={"id": old_id}, timeout=30, allow_redirects=False)
     if response.status_code != 204:
@@ -336,6 +361,7 @@ def main():
     publish.add_argument("--replaces", help="Previous video ID for resumable replacement uploads")
     retire = commands.add_parser("retire", help="Remove a superseded video after verifying its replacement")
     retire.add_argument("--channel", required=True)
+    retire.add_argument("--preserve", action="store_true", help="Keep the old video and mark its title deprecated")
     retire.add_argument("--old", required=True)
     retire.add_argument("--replacement", required=True)
     retire.add_argument("--privacy", choices=VISIBILITIES)
@@ -363,7 +389,7 @@ def main():
             with AuthorizedSession(credentials) as session:
                 verify_channel(session, args.channel)
                 if args.command == "retire":
-                    retire_video(session, args.channel, args.old, args.replacement, args.privacy)
+                    retire_video(session, args.channel, args.old, args.replacement, args.privacy, preserve=args.preserve)
                 elif args.command == "visibility":
                     set_visibility(session, args.channel, args.video_id, args.privacy)
                     print(f"https://www.youtube.com/watch?v={args.video_id} is {args.privacy}")
