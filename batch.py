@@ -163,6 +163,7 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
     provided = override.get("lyrics")
     lines = []
     candidates = []
+    reference_aliases = []
     if provided:
         lyric = Path(provided).resolve(strict=True)
         content = lyric.read_text(encoding="utf-8-sig")
@@ -181,11 +182,22 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
                 alternate = lyric_candidates(track, singer)
                 if alternate:
                     title, artist, candidates = track, singer, alternate
+                else:
+                    reference_aliases.append((track, singer))
             if not candidates and model is not None:
                 # A title and duration cannot establish the recording on their own.
                 candidates = [entry for entry in lyric_candidates(title, "")
                               if abs((entry.get("duration") or 0) - duration) <= 2]
                 verify_artist = True
+                # Some catalogs omit a trailing dash-enclosed subtitle.
+                # Keep the source credits and require vocal verification.
+                subtitle = re.fullmatch(r"(.+?)\s+[-–—]\s*[^–—-]+[-–—]", title.strip())
+                if not candidates and artist and subtitle and credit_key(subtitle[1]):
+                    base = subtitle[1].strip()
+                    candidates = [entry for entry in lyric_candidates(base, artist)
+                                  if abs((entry.get("duration") or 0) - duration) <= 2]
+                    if (base, artist) not in reference_aliases:
+                        reference_aliases.append((base, artist))
         candidates.sort(key=lambda entry: abs((entry.get("duration") or 0) - duration))
         try:
             lyric = matched_lyrics(candidates, artist, duration, override.get("candidate"),
@@ -223,10 +235,13 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
             if lyric:
                 return title, artist or entry.get("artistName") or "", lyric, backing
         lines, credited, url = reference_lines(title, artist, override.get("utaten_url", ""), candidates, duration)
-        lyric = estimate(lines, "UtaTen")
-        if lyric:
-            print(f"{video_id}: lyric text from {url}", flush=True)
-            return title, artist or credited or "", lyric, backing
+        for alias in [None, *reference_aliases]:
+            if alias:
+                lines, credited, url = lyric_lines(*alias)
+            lyric = estimate(lines, "UtaTen")
+            if lyric:
+                print(f"{video_id}: lyric text from {url}", flush=True)
+                return title, artist or credited or "", lyric, backing
     print(f"{video_id}: No usable lyric timing. Trying lyric OCR.", flush=True)
     return title, artist or "", draft_missing_lyrics(video_id, override, job), backing
 

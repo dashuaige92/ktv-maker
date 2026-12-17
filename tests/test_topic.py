@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -68,3 +69,31 @@ class TopicTests(unittest.TestCase):
                                  90, None, Path("fixture/source.lrc"),
                                  lambda _: (None, "mismatch"), verify_artist=True)
         save.assert_not_called()
+
+    @patch("batch.whisper_model", return_value="model")
+    @patch("batch.lookup_song", return_value=(
+        dict(title="Lake - Morning light -", artist="Cloud", channel="Cloud - Topic"), None))
+    @patch("batch.music_video_credits", return_value=("湖", "雲"))
+    @patch("batch.lyric_candidates")
+    @patch("batch.split_track", return_value=Path("fixture/backing.flac"))
+    @patch("batch.retime_lyrics", return_value=(None, "mismatch"))
+    @patch("batch.subtitle_lyrics", return_value=None)
+    @patch("batch.lyric_lines")
+    @patch("batch.transcribe_lines")
+    @patch("batch.save_json")
+    @patch("pathlib.Path.is_file", return_value=False)
+    def test_topic_aliases_need_vocals(self, exists, save, transcribe, lines, subtitles,
+                                       verify, split, search, credits, song, model):
+        wrong = "[00:01.00]A boat of paper"
+        search.side_effect = [[], [], [], [dict(id=3, duration=90, syncedLyrics=wrong)]]
+        verse = ["朝の湖に", "小さな星を描く"]
+        lines.side_effect = [([], "Cloud", ""), (verse, "雲", "fixture")]
+        transcribe.return_value = "[00:02.00]朝の湖に\n[00:06.00]小さな星を描く"
+        job = Path("fixture")
+        result = batch.timed_lyrics("source", None, 90, SimpleNamespace(nextfire=None), {}, job)
+        search.assert_called_with("Lake", "Cloud")
+        verify.assert_called_once()
+        lines.assert_called_with("湖", "雲")
+        self.assertEqual(transcribe.call_args.args[0], verse)
+        self.assertEqual(result[:2], ("Lake - Morning light -", "Cloud"))
+        save.assert_called_once_with(job / "transcription-draft.lrc", transcribe.return_value)
