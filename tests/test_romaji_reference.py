@@ -164,3 +164,14 @@ class RomanizedReferenceTests(unittest.TestCase):
                 self.assertEqual(self.search(page(heading))[0], ["風を集めて", "青い舟に乗る"])
                 self.assertFalse(self.search(page(heading + "<BR>Live"))[0])
                 self.assertFalse(self.search(page(heading, "Mist"))[0])
+
+    def test_native_ruby_preserves_context_and_version(self):
+        for ruby in ("<ruby>天<rt>そら</rt></ruby>",
+                     "<ruby><rb>天</rb><rp>(</rp><rt>そら</rt><rp>)</rp></ruby>"):
+            heading = ruby + " ～Blue Sky～"
+            good = page(heading).replace("風", ruby)
+            self.assertEqual(self.search(good)[0], ["天を集めて", "青い舟に乗る"])
+            self.assertFalse(self.search(page(heading + " Live"))[0])
+            self.assertFalse(self.search(page(heading, "Mist"))[0])
+            self.assertFalse(self.search(good, good)[0])
+            self.assertFalse(self.search(good, enabled=False)[0])

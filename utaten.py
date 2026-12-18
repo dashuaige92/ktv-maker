@@ -17,6 +17,12 @@ READING = re.compile(
     r'<span class="ruby">\s*<span class="rb">(.*?)</span>\s*'
     r'<span class="rt"[^>]*>(.*?)</span>\s*</span>', re.S,
 )
+# Standard HTML ruby may include fallback parentheses for older browsers.
+HTML_RUBY = re.compile(
+    r"<ruby>\s*(?:<rb>([^<>]+)</rb>|([^<>]+?))\s*"
+    r"(?:<rp>[^<>]*</rp>\s*)?<rt>([^<>]+)</rt>\s*"
+    r"(?:<rp>[^<>]*</rp>\s*)?</ruby>", re.I,
+)
 BLOCK = re.compile(r'<div\s+class="hiragana"[^>]*>(.*?)</div>', re.S)
 KANJI = re.compile(r"[㐀-䶿一-鿿々〆〇豈-﫿𠀀-𮯯]")
 TIMED_MARKUP = re.compile(f"{INLINE.pattern}|{RUBY.pattern}")
@@ -203,6 +209,10 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
         # Layout breaks can split a Japanese title from its Latin subtitle.
         # Keep all text on both sides for the exact and phonetic checks.
         title_page = re.sub(r"<(?:br|wbr)\s*/?>", " ", page, flags=re.I)
+        # Convert only simple base/reading pairs. Keep surrounding version text.
+        title_page = HTML_RUBY.sub(
+            lambda m: f'<span class="ruby"><span class="rb">{m[1] or m[2]}</span>'
+                      f'<span class="rt">{m[3]}</span></span>', title_page)
         heading = TITLE.search(READING.sub(r"\1", title_page))
         credit, lyric = ARTIST.search(page), BLOCK.search(page)
         if not (heading and credit and lyric):
@@ -227,7 +237,8 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
             reading = TITLE.search(READING.sub(title_reading, title_page))
             if not reading or not romanized_title_matches(reading[1], title):
                 continue
-        body = READING.sub(lambda match: match[1], lyric[1])
+        body = HTML_RUBY.sub(lambda m: m[1] or m[2], lyric[1])
+        body = READING.sub(lambda match: match[1], body)
         body = re.sub(r"<br\s*/?>", "\n", body, flags=re.I)
         lines = [line.strip() for line in unescape(TAG.sub("", body)).splitlines() if line.strip()]
         if lines:
