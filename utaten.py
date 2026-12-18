@@ -152,6 +152,18 @@ def romanized_title_matches(heading, title):
     return normalized(reading) == key
 
 
+def title_text(page):
+    # A styled subtitle or version can precede the final lyrics label.
+    heading = re.search(r'<h2 class="newLyricTitle__main">(.*?)</h2>', page, re.S)
+    if not heading:
+        match = TITLE.search(page)
+        return match[1] if match else ""
+    body = re.sub(r"<span\b[^>]*>\s*歌詞\s*</span>\s*$", "", heading[1])
+    if re.search(r'<(?!/?span\b)|class="(?:ruby|rt|rb)"', body):
+        return ""
+    return TAG.sub("", body).strip()
+
+
 def lyric_lines(title, artist, url="", *, allow_romaji=False):
     if url:
         urls = [validated_url(url)]
@@ -213,14 +225,14 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
         title_page = HTML_RUBY.sub(
             lambda m: f'<span class="ruby"><span class="rb">{m[1] or m[2]}</span>'
                       f'<span class="rt">{m[3]}</span></span>', title_page)
-        heading = TITLE.search(READING.sub(r"\1", title_page))
+        heading = title_text(READING.sub(r"\1", title_page))
         credit, lyric = ARTIST.search(page), BLOCK.search(page)
         if not (heading and credit and lyric):
             continue
         credited = unescape(TAG.sub("", credit[1])).strip()
         if not url and artist and normalized(credited) != normalized(artist):
             continue
-        exact = url or same_title(heading[1], title)
+        exact = url or same_title(heading, title)
         if not exact:
             if not (allow_romaji and normalized(artist or "")):
                 continue
@@ -234,8 +246,8 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
                     return match[2]
                 return match[1]
 
-            reading = TITLE.search(READING.sub(title_reading, title_page))
-            if not reading or not romanized_title_matches(reading[1], title):
+            reading = title_text(READING.sub(title_reading, title_page))
+            if not reading or not romanized_title_matches(reading, title):
                 continue
         body = HTML_RUBY.sub(lambda m: m[1] or m[2], lyric[1])
         body = READING.sub(lambda match: match[1], body)
