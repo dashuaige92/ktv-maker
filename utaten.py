@@ -176,6 +176,15 @@ def title_text(page):
     return TAG.sub("", body).strip()
 
 
+def canonical_ruby_span(match):
+    classes = re.search(r"""\sclass\s*=\s*(["'])(.*?)\1""", match[1], re.S | re.I)
+    if classes:
+        roles = {"ruby", "rb", "rt"}.intersection(classes[2].split())
+        if len(roles) == 1:
+            return f'<span class="{roles.pop()}">'
+    return match[0]
+
+
 def lyric_lines(title, artist, url="", *, allow_romaji=False):
     if url:
         urls = [validated_url(url)]
@@ -240,6 +249,9 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
     phonetic = []
     for candidate in urls:
         page = fetch(candidate)
+        # Normalize presentation attributes before extracting both the
+        # contextual title reading and the unannotated lyric lines.
+        page = re.sub(r"<span\b([^<>]*)>", canonical_ruby_span, page, flags=re.I)
         # Ruby spans can precede the heading's trailing label. Preserve
         # the complete title including any version after the last ruby.
         # Layout breaks can split a Japanese title from its Latin subtitle.

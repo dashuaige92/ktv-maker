@@ -12,6 +12,18 @@ def page(title, artist="Cloud"):
 
 
 class RomanizedReferenceTests(unittest.TestCase):
+    def test_styled_ruby_keeps_reading_and_removes_lyric_gloss(self):
+        ruby = ("<span lang='ja' class='large ruby'>"
+                "<span class = 'rb' lang='ja'>天</span>"
+                "<span aria-hidden='true' class='rt small'>そら</span></span>")
+        heading = ruby + " ～Blue Sky～"
+        good = page(heading).replace("風", ruby)
+        self.assertEqual(self.search(good)[0], ["天を集めて", "青い舟に乗る"])
+        self.assertFalse(self.search(page(heading + " Live"))[0])
+        self.assertFalse(self.search(page(heading, "Mist"))[0])
+        self.assertFalse(self.search(good, good)[0])
+        self.assertFalse(self.search(good, enabled=False)[0])
+
     def test_styled_artist_still_requires_matching_credit_and_version(self):
         def styled(artist="Cloud", version=""):
             return page("空 ～Blue Sky～" + version, artist).replace(
