@@ -27,6 +27,34 @@ class Budget(unittest.TestCase):
         self.assertEqual(weekly.account(dict(before=11,reset=100,charged=5),100,14)["charged"],8)
 
     @patch("cloud_debug.status")
+    @patch("cloud_debug.check_login")
+    @patch("cloud_debug.isolated", return_value=dict(files={}, answer="RETRY NONE"))
+    @patch("weekly.weekly", side_effect=[(100, 20), (100, 22)])
+    def test_inconclusive_proposal_opens_fresh_round_subject_to_budget(self, sample, isolate, login, status):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "config.json"
+            config.write_text(json.dumps(dict(auth="chatgpt", weekly_runs=1)))
+            (root / "dashboard.json").write_text(json.dumps(dict(
+                at=cloud_debug.time.time(), songs=[
+                    dict(id="abcdefghijk", status="Failed", listed=True, attempt=2)])))
+            workspaces = []
+
+            def simulate(server, work, batch, ids, propose):
+                workspaces.append(batch)
+                propose(root, "test", root / "receipt")
+                return "No verified repair proposed."
+
+            with patch.multiple(cloud_debug, ROOT=root, CONFIG=config, STATE=root/"state",
+                                repair=simulate):
+                cloud_debug.main()
+                cloud_debug.main()
+            self.assertEqual(workspaces[1], workspaces[0] + "-1")
+            isolate.assert_called_once()
+            self.assertEqual(status.call_args.args[0], "Weekly run limit")
+            self.assertFalse(json.loads((root / "state").read_text()).get("done"))
+
+    @patch("cloud_debug.status")
     @patch("cloud_debug.read", return_value={})
     @patch("cloud_debug.repair")
     def test_no_api_default(self, repair, read, status):
@@ -34,12 +62,19 @@ class Budget(unittest.TestCase):
         repair.assert_not_called()
         self.assertIn("Off", status.call_args.args[0])
 
-    def test_exclude_retries_and_existing(self):
+    def test_allow_automatic_retries_and_deduplicate(self):
         data = {"songs":[dict(id="abcdefghijk", status="Failed", listed=True, attempt=2)]}
         self.assertTrue(cloud_debug.pending(data, {}))
         self.assertFalse(cloud_debug.pending(data, {"done":{"abcdefghijk":2}}))
         data["songs"][0]["retry"] = True
         self.assertFalse(cloud_debug.pending(data, {}))
+        state = {"done": {"abcdefghijk": 2}}
+        data["songs"][0].update(attempt=3, automatic_retry=True)
+        self.assertEqual(cloud_debug.pending(data, state), {"abcdefghijk": 3})
+        state["done"]["abcdefghijk"] = 3
+        self.assertFalse(cloud_debug.pending(data, state))
+        data["songs"][0].update(attempt=4, automatic_retry=True)
+        self.assertEqual(cloud_debug.pending(data, state), {"abcdefghijk": 4})
 
     @patch("cloud_debug.subprocess.run")
     def test_debugger_requires_chatgpt(self, run):
@@ -67,7 +102,7 @@ class Budget(unittest.TestCase):
             isolate.return_value = dict(files={}, answer="RETRY NONE")
             def simulate(server, work, batch, ids, propose):
                 propose(root, "test", root / "receipt")
-                return "No verified repair proposed."
+                return "Verified Oracle release test."
             with patch.multiple(cloud_debug, ROOT=root, CONFIG=config, STATE=root/"state",
                                 repair=simulate):
                 cloud_debug.main()

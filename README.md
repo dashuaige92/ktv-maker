@@ -386,7 +386,11 @@ SSH publishing key. Set work/secrets/cloud-debug.json to
 at cutover. The rolling run count is an additional guard independent of the
 30 percentage point estimate. API billing configurations are rejected.
 Remove the file before returning to Windows. Keep the local media worker disabled.
-The cloud supervisor ignores already-retried failures. Monitor ktv-debug.service
+The cloud supervisor continues investigating failed automatic retries and opens
+a fresh investigation after an inconclusive proposal. The subscription usage
+and rolling run limits pause new investigations until budget is available.
+Manual retries are excluded.
+Monitor ktv-debug.service
 and the private operations repository. The latter uses its own SSH key, changed
 incident snapshots and a GitHub Actions workflow for issue updates.
 

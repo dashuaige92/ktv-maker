@@ -1,8 +1,48 @@
 import unittest
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+import backlog
+import monitor
+import repair_jobs
+from cloud_debug import pending
 from monitor import observe
 
 
 class MonitorTests(unittest.TestCase):
+    def test_each_failed_automatic_retry_reaches_supervisor_once(self):
+        video = "abcdefghijk"
+        channel = "test"
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "playlist-worker.json").write_text('{"channel": "test"}')
+            (root / "health.json").write_text('{"failed": {"item": "abcdefghijk"}}')
+            with closing(backlog.open_db(root, channel)) as db, patch.multiple(
+                monitor, ROOT=root, JOBS=root, UPLOADS=root
+            ), patch.object(monitor, "journal", return_value={}), patch.object(
+                monitor.subprocess, "check_output", return_value="0"
+            ):
+                backlog.submit(db, "comment", "", "author", video)
+                request = db.execute("SELECT * FROM requests").fetchone()
+                backlog.page(db, request, [video])
+                db.execute("UPDATE tracks SET result='failed'")
+                db.commit()
+                first = pending(monitor.snapshot(), {})[video]
+
+                for _ in range(2):
+                    self.assertEqual(repair_jobs.enqueue(db, {video: first}), [video])
+                    db.execute("UPDATE tracks SET result='failed' WHERE result IS NULL")
+                    db.commit()
+                    data = monitor.snapshot()
+                    attempt = data["songs"][0]["attempt"]
+                    self.assertTrue(data["songs"][0]["automatic_retry"])
+                    self.assertEqual(pending(data, {"done": {video: first}}),
+                                     {video: attempt})
+                    self.assertEqual(pending(data, {"done": {video: attempt}}), {})
+                    first = attempt
+
     def test_retry_history(self):
         log = {}
         for t, msg in enumerate(["abcdefghijk: checking audio and lyrics", "abcdefghijk: extracting onscreen lyric timing",

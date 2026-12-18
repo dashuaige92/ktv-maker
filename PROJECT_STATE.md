@@ -15,6 +15,7 @@ Use one fresh conversation per milestone. Read only the relevant README sections
 - Use the interleaved layout for Japanese with romaji and English. Chinese uses pinyin. Keep backing vocals, fixed-size phrase breaks and artwork. See README for alignment, lyric fallback and preview commands.
 - Public uploads are the default. --reupload preserves the original and appends (deprecated) after success. --replace-upload deletes the old copy. Never substitute one on retry. Issue #53 tracks the 42-song layout migration. Check its live state before touching it. Exclusions are Chinese songs and the already updated Go Wild.
 - astra_lyrics.py uses a separate ChatGPT login from isolated_debug.py. The worker selects GPT-6.2 Sol for new translations and reuses Astra receipts. The debugger guard measures shared weekly changes around repairs only. No paid API fallback.
+- The cloud debugger continues after failed automatic retries and inconclusive proposals within its subscription and rolling run limits. The monitor identifies automatic retries from persisted repair requests. Manual retries are excluded.
 
 ## Usage
 

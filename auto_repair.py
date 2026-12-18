@@ -49,7 +49,7 @@ def allowed(paths):
 
 
 def selection(answer, evidence):
-    match = re.search(r"^RETRY ([A-Za-z0-9_ -]+)$", answer.strip().splitlines()[-1])
+    match = re.fullmatch(r"RETRY ([A-Za-z0-9_ -]+)", answer.strip().rpartition("\n")[2])
     if not match or match[1] == "NONE":
         return {}
     ids = match[1].split()
@@ -92,7 +92,10 @@ Last line must be plain RETRY followed by space-separated source IDs covered by 
 or RETRY NONE if blocked. Do not claim deployment. Live Oracle evidence follows.
 {json.dumps(state['evidence'], ensure_ascii=False)}"""
         ask(repo, prompt, proposal)
-    targets = selection(proposal.read_text(encoding="utf-8"), state["evidence"])
+    try:
+        targets = selection(proposal.read_text(encoding="utf-8"), state["evidence"])
+    except ValueError:
+        return "Blocked proposal with an unobserved retry target."
     if not targets:
         return "No verified repair proposed. See debugger response."
     def git(*args):
@@ -105,9 +108,14 @@ or RETRY NONE if blocked. Do not claim deployment. Live Oracle evidence follows.
         paths = git("diff", "--cached", "--name-only").splitlines()
         if not allowed(paths) or any((repo / p).is_symlink() or not (repo / p).is_file() for p in paths):
             return "Blocked changes outside tested pipeline scope."
-        git("diff", "--cached", "--check")
-        run(repo, str(python), "-X", "utf8", "-m", "unittest",
-            "discover", "-s", "tests")
+        try:
+            git("diff", "--cached", "--check")
+            run(repo, str(python), "-X", "utf8", "-m", "unittest",
+                "discover", "-s", "tests")
+        except (RuntimeError, subprocess.TimeoutExpired):
+            if server != "local":
+                raise
+            return "Blocked proposal that failed validation or regression tests."
         if git("diff", "--name-only") or git("ls-files", "--others", "--exclude-standard"):
             raise RuntimeError("Tests changed repair checkout")
         git("commit", "-m", f"Repair pipeline failures from incident {batch} (#36)")

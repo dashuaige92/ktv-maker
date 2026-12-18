@@ -118,7 +118,12 @@ def snapshot():
     with closing(sqlite3.connect((JOBS / f"backlog-{channel}.sqlite3").resolve().as_uri()+"?mode=ro",
                                  uri=True)) as db:
         db.row_factory = sqlite3.Row
-        rows = list(db.execute("""SELECT t.*,r.retry FROM tracks t JOIN requests r ON t.request=r.id
+        rows = list(db.execute("""SELECT t.*, r.retry, EXISTS (
+                                   SELECT 1 FROM tracks parent
+                                   WHERE parent.id=CAST(substr(r.comment, 8) AS INTEGER)
+                                     AND r.comment='repair:' || parent.id AND parent.video=t.video
+                               ) AS automatic_retry
+                               FROM tracks t JOIN requests r ON t.request=r.id
                                WHERE t.result IS NOT 'cancelled' ORDER BY t.id DESC"""))
         pending = waiting(db, channel)
         meter = Meter(db, config.get("daily_units", 8500))
@@ -168,7 +173,8 @@ def snapshot():
         upload_time = uploaded.get((url or "").split("=")[-1]) if status == "Completed" else None
         songs[v] = dict(queued_at=queued, started_at=started, finished_at=finished, uploaded_at=upload_time,
                         id=v, title=receipt.get("title") or run.get("title") or titles.get(v) or v,
-                        status=status, retry=bool(row["retry"]), reason=row["reason"], past=[],
+                        status=status, retry=bool(row["retry"]), automatic_retry=bool(row["automatic_retry"]),
+                        reason=row["reason"], past=[],
                         url=url, flagged=bool(row["flagged"]),
                         runs=runs, fix=fixes.get(v), listed=v in failed, attempt=row["id"])
     for v in failed - songs.keys():

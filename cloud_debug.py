@@ -48,7 +48,7 @@ def status(label, state):
 
 def pending(data, state):
     return {s["id"]: s["attempt"] for s in data["songs"] if s["status"] == "Failed"
-            and s.get("attempt") and not s.get("retry") and s["listed"]
+            and s.get("attempt") and s["listed"] and (not s.get("retry") or s.get("automatic_retry"))
             and re.fullmatch(ID, s["id"]) and state.get("done", {}).get(s["id"]) != s["attempt"]}
 
 
@@ -71,6 +71,11 @@ def main():
     if not selected:
         return status("Ready", state)
     batch = hashlib.sha256(json.dumps(selected, sort_keys=True).encode()).hexdigest()[:16]
+    rounds = state.setdefault("rounds", {})
+    previous = rounds.get(batch, {})
+    round_number = previous.get("number", 0)
+    workspace = f"{batch}-{round_number}" if round_number else batch
+
     def propose(repo, prompt, receipt):
         if len(state["starts"]) >= config["weekly_runs"]:
             raise QuotaPaused("Weekly run limit")
@@ -78,6 +83,8 @@ def main():
             state["starts"].append(time.time())
             save_json(STATE, json.dumps(state))
             status("Investigating", state)
+            if previous:
+                prompt += "\nPrevious investigation outcome: " + previous["outcome"]
             output = isolated(repo, prompt)
             record("debugger", output.get("usage"))
         state["usage"] = output.get("usage", {})
@@ -92,7 +99,7 @@ def main():
             path.write_text(source)
         save_json(receipt, output["answer"])
     try:
-        result = repair("local", ROOT.resolve(), batch, list(selected), propose)
+        result = repair("local", ROOT.resolve(), workspace, list(selected), propose)
     except QuotaPaused as exc:
         return status(str(exc), state)
     except Exception:
@@ -103,7 +110,11 @@ def main():
         if not result.startswith("Verified Oracle release"):
             fixes[v] = result[:500]
     save_json(ROOT / "resolutions.json", json.dumps(fixes))
-    state.setdefault("done", {}).update(selected)
+    if result.startswith("Verified Oracle release") or result == "No matching live failures.":
+        state.setdefault("done", {}).update(selected)
+        rounds.pop(batch, None)
+    else:
+        rounds[batch] = dict(number=round_number + 1, outcome=result[:500])
     save_json(STATE, json.dumps(state))
     status("Ready", state)
 
