@@ -159,9 +159,20 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
                 r"([A-Za-z0-9]+(?:\s+[A-Za-z0-9]+)+)\s*[-–—]", title.strip())
             if parts:
                 search_title = parts[1]
-        query = " ".join(filter(None, (search_title, artist, "うたてん")))
-        listing = unquote(fetch("https://search.yahoo.co.jp/search?" + urlencode({"p": query})))
-        urls = list(dict.fromkeys(re.findall(r"https://utaten\.com/lyric/[a-z]{2}\d+/?", listing)))[:5]
+        def search(term):
+            query = " ".join(filter(None, (term, artist, "うたてん")))
+            listing = unquote(fetch("https://search.yahoo.co.jp/search?" + urlencode({"p": query})))
+            return list(dict.fromkeys(re.findall(r"https://utaten\.com/lyric/[a-z]{2}\d+/?", listing)))[:5]
+
+        urls = search(search_title)
+        # A Japanese-only listing may share no words with a romanized
+        # base title. Change discovery only, keeping the same page budget.
+        if (not urls and allow_romaji and normalized(artist or "")
+                and re.fullmatch(r"[A-Za-z][A-Za-z '’]*", title.strip())):
+            try:
+                urls = search("")
+            except (OSError, ValueError):
+                return [], artist, ""
     matches = []
     phonetic = []
     for candidate in urls:

@@ -62,3 +62,27 @@ class RomanizedReferenceTests(unittest.TestCase):
     def test_heading_without_trailing_label(self):
         good = page("空 Blue Sky").replace("Sky<span>", "Sky</h2>")
         self.assertTrue(self.search(good)[0])
+
+    def test_empty_romaji_search_tries_artist_with_same_identity_checks(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        module = Mock()
+        module.converter.return_value.convert.side_effect = lambda name: [
+            {"hepburn": name.replace("空", "sora").replace("そら", "sora")}]
+        urls = [f"https://utaten.com/lyric/xy{i}/" for i in range(6)]
+        for last, accepted in [(page("雨"), True), (page("そら"), False)]:
+            responses = ["", " ".join(urls), page("空", "Mist"), page("空 Live"),
+                         page("空"), page("雪"), last]
+            with patch.dict(sys.modules, interleaved=module), patch.object(
+                    utaten, "fetch", side_effect=responses) as fetch:
+                result = utaten.lyric_lines("Sora", "Cloud", allow_romaji=True)
+            self.assertEqual(result[2], urls[2] if accepted else "")
+            self.assertEqual(fetch.call_count, 7)
+            queries = [parse_qs(urlsplit(c.args[0]).query)["p"][0]
+                       for c in fetch.call_args_list[:2]]
+            self.assertEqual(queries, ["Sora Cloud うたてん", "Cloud うたてん"])
+
+    def test_artist_search_is_opt_in(self):
+        with patch.object(utaten, "fetch", return_value="") as fetch:
+            self.assertFalse(utaten.lyric_lines("Sora", "Cloud")[0])
+            fetch.assert_called_once()
