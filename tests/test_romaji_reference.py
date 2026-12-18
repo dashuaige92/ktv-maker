@@ -12,6 +12,16 @@ def page(title, artist="Cloud"):
 
 
 class RomanizedReferenceTests(unittest.TestCase):
+    def test_primary_heading_preserves_subtitle_and_version(self):
+        def primary(extra="", artist="Cloud"):
+            return page("空 <span>Blue Sky</span>" + extra +
+                        "<span>歌詞</span></h1>", artist).replace("<h2 ", "<h1 ")
+
+        self.assertEqual(self.search(primary())[0], ["風を集めて", "青い舟に乗る"])
+        self.assertFalse(self.search(primary(" Live"))[0])
+        self.assertFalse(self.search(primary(artist="Mist"))[0])
+        self.assertFalse(self.search(primary(), primary())[0])
+
     def test_multiple_readings_in_one_ruby_keep_subtitle_and_version(self):
         ruby = "<ruby>蒼<rt>そ</rt>羅<rt>ら</rt></ruby>"
         heading = ruby + " ～Blue Sky～"
