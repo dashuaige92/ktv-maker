@@ -261,3 +261,16 @@ class RomanizedReferenceTests(unittest.TestCase):
             result = utaten.lyric_lines(title, "Cloud", allow_romaji=True)
         self.assertEqual(result[2], urls[4])
         self.assertEqual([call.args[0] for call in fetch.call_args_list[1:]], urls[:5])
+
+    def test_embedded_search_destinations_keep_page_validation(self):
+        title = "Reed - Silver Bay -"
+        listing = (r"https:\/\/utaten.com\/lyric\/ab10\/extra "
+                   r"https:\/\/utaten.com\/lyric\/ab11\/ "
+                   r"https:\u002F\u002Futaten.com\u002Flyric\u002Fab12\u002F "
+                   "RU=https%3A%2F%2Futaten.com%2Flyric%2Fab13%2F/RK=2/RS=x")
+        with patch.object(utaten, "fetch", side_effect=[
+                listing, page(title, "Mist"), page(title + " Live"), page(title)]) as fetch:
+            result = utaten.lyric_lines(title, "Cloud", allow_romaji=True)
+        self.assertEqual(result[2], "https://utaten.com/lyric/ab13/")
+        self.assertEqual([call.args[0] for call in fetch.call_args_list[1:]],
+                         [f"https://utaten.com/lyric/ab{i}/" for i in (11, 12, 13)])

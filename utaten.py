@@ -215,8 +215,11 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
             # Decode only encoded destinations so other listing text stays intact.
             listing = re.sub(r"https%3a%2f%2f(?:www\.)?utaten\.com%2flyric%2f[a-z]{2}\d+(?:%2f)?", lambda m: unquote(m[0]),
                              listing, flags=re.I)
+            # Search results may embed JSON-escaped URLs or delimit a
+            # redirect destination with /RK=... after its trailing slash.
+            listing = re.sub(r"\\(?:/|u002[fF])", "/", listing)
             links = re.finditer(
-                r"https://(?:www\.)?utaten\.com(/lyric/[a-z]{2}\d+/?)(?![\w/-])", listing)
+                r"https://(?:www\.)?utaten\.com(/lyric/[a-z]{2}\d+/?)(?:(?![\w/-])|(?=/RK=\d+\b))", listing)
             pages = {}
             for link in links:
                 path = link[1]
