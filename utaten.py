@@ -165,6 +165,13 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
             return list(dict.fromkeys(re.findall(r"https://utaten\.com/lyric/[a-z]{2}\d+/?", listing)))[:5]
 
         urls = search(search_title)
+        # Some listings index the complete Topic spelling. Retry discovery
+        # only when the subtitle yielded no pages, sharing the five-page cap.
+        if not urls and search_title != title:
+            try:
+                urls = search(title)
+            except (OSError, ValueError):
+                return [], artist, ""
         # A Japanese-only listing may share no words with a romanized
         # base title. Change discovery only, keeping the same page budget.
         if (not urls and allow_romaji and normalized(artist or "")
