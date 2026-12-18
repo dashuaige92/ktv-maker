@@ -141,8 +141,18 @@ def subtitle_candidates(title, artist, duration):
                          r"([A-Za-z0-9]+(?:\s+[A-Za-z0-9]+)+)\s*[-–—]", title.strip())
     if not match or not credit_key(artist):
         return []
+    matches = catalog_readings(title, artist, duration, track_name=match[1])
+    if not matches:
+        # A Japanese-only listing may share no search terms with the title.
+        # Try the artist's first page, accepting only the complete base reading.
+        base = re.split(r"\s+[-–—]", title.strip(), maxsplit=1)[0]
+        matches = catalog_readings(base, artist, duration)
+    return matches if matches and len(matches) == 1 else []
+
+
+def catalog_readings(title, artist, duration, **filters):
     try:
-        records = get_json("https://lrclib.net/api/search", track_name=match[1], artist_name=artist)
+        records = get_json("https://lrclib.net/api/search", artist_name=artist, **filters)
     except (OSError, ValueError):
         return []
     if not isinstance(records, list):
@@ -157,7 +167,7 @@ def subtitle_candidates(title, artist, duration):
                 and isinstance(seconds, (int, float)) and abs(seconds - duration) <= 2
                 and romanized_title_matches(name, title)):
             matches.append(entry)
-    return matches if len(matches) == 1 else []
+    return matches
 
 
 def timed_lyrics(video_id, audio, duration, args, override, job):

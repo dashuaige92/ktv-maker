@@ -121,3 +121,19 @@ class TopicTests(unittest.TestCase):
             self.assertEqual(batch.subtitle_candidates(title, "Cloud", 90), [])
             fetch.side_effect = TimeoutError()
             self.assertEqual(batch.subtitle_candidates(title, "Cloud", 90), [])
+
+    @patch("batch.romanized_title_matches")
+    @patch("batch.get_json")
+    def test_artist_catalog_for_missing_subtitle(self, fetch, reading):
+        reading.side_effect = lambda name, title: name in ("舟", "ふね") and title == "Fune"
+        title = "Fune - Quiet River -"
+        good = dict(trackName="舟", artistName="Reed", duration=89,
+                    plainLyrics="夕暮れの岸に灯をともす")
+        catalog = [dict(good, artistName="Other"), dict(good, duration=93),
+                   dict(good, trackName="舟 Live"), good]
+        fetch.side_effect = [[], catalog, [], catalog + [dict(good, trackName="ふね")],
+                             [], [None] * 20 + [good]]
+        self.assertEqual(batch.subtitle_candidates(title, "Reed", 90), [good])
+        fetch.assert_called_with("https://lrclib.net/api/search", artist_name="Reed")
+        self.assertEqual(batch.subtitle_candidates(title, "Reed", 90), [])
+        self.assertEqual(batch.subtitle_candidates(title, "Reed", 90), [])
