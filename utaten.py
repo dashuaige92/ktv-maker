@@ -262,6 +262,9 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
         # Normalize presentation attributes before extracting both the
         # contextual title reading and the unannotated lyric lines.
         page = re.sub(r"<span\b([^<>]*)>", canonical_ruby_span, page, flags=re.I)
+        # Presentation attributes do not change native ruby pairs or breaks.
+        # Keep the strict pair parser and all surrounding version text.
+        page = re.sub(r"<(ruby|rb|rt|rp|br|wbr)\s+[^<>]*>", r"<\1>", page, flags=re.I)
         # Ruby spans can precede the heading's trailing label. Preserve
         # the complete title including any version after the last ruby.
         # Layout breaks can split a Japanese title from its Latin subtitle.
