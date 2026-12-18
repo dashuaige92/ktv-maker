@@ -144,13 +144,13 @@ def subtitle_candidates(title, artist, duration):
     matches = catalog_readings(title, artist, duration, track_name=match[1])
     if not matches:
         # A Japanese-only listing may share no search terms with the title.
-        # Try the artist's first page, accepting only the complete base reading.
+        # Check the full reading first even when subtitle search missed it.
         base = re.split(r"\s+[-–—]", title.strip(), maxsplit=1)[0]
-        matches = catalog_readings(base, artist, duration)
+        matches = catalog_readings(title, artist, duration, fallback_title=base)
     return matches if matches and len(matches) == 1 else []
 
 
-def catalog_readings(title, artist, duration, **filters):
+def catalog_readings(title, artist, duration, *, fallback_title=None, **filters):
     try:
         records = get_json("https://lrclib.net/api/search", artist_name=artist, **filters)
     except (OSError, ValueError):
@@ -158,16 +158,19 @@ def catalog_readings(title, artist, duration, **filters):
     if not isinstance(records, list):
         return []
     matches = []
+    fallback = []
     for entry in records[:20]:
         if not isinstance(entry, dict):
             continue
         name, singer, seconds = entry.get("trackName"), entry.get("artistName"), entry.get("duration")
         if (isinstance(name, str) and isinstance(singer, str)
                 and credit_key(singer) == credit_key(artist)
-                and isinstance(seconds, (int, float)) and abs(seconds - duration) <= 2
-                and romanized_title_matches(name, title)):
-            matches.append(entry)
-    return matches
+                and isinstance(seconds, (int, float)) and abs(seconds - duration) <= 2):
+            if romanized_title_matches(name, title):
+                matches.append(entry)
+            elif fallback_title and romanized_title_matches(name, fallback_title):
+                fallback.append(entry)
+    return matches or fallback
 
 
 def timed_lyrics(video_id, audio, duration, args, override, job):

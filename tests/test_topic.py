@@ -122,6 +122,17 @@ class TopicTests(unittest.TestCase):
             fetch.side_effect = TimeoutError()
             self.assertEqual(batch.subtitle_candidates(title, "Cloud", 90), [])
 
+    @patch("batch.get_json")
+    def test_artist_page_prefers_unique_complete_reading(self, fetch):
+        title = "Sora - Silver Dawn -"
+        full = dict(trackName="そら ～Silver Dawn～", artistName="Cloud", duration=90,
+                    plainLyrics="朝の窓に星を描く")
+        base = dict(full, trackName="そら")
+        other = dict(full, trackName="ソラ Silver Dawn")
+        fetch.side_effect = [[], [base, full], [], [base, full, other]]
+        self.assertEqual(batch.subtitle_candidates(title, "Cloud", 90), [full])
+        self.assertEqual(batch.subtitle_candidates(title, "Cloud", 90), [])
+
     @patch("batch.romanized_title_matches")
     @patch("batch.get_json")
     def test_artist_catalog_for_missing_subtitle(self, fetch, reading):
