@@ -20,7 +20,7 @@ READING = re.compile(
 BLOCK = re.compile(r'<div\s+class="hiragana"[^>]*>(.*?)</div>', re.S)
 KANJI = re.compile(r"[㐀-䶿一-鿿々〆〇豈-﫿𠀀-𮯯]")
 TIMED_MARKUP = re.compile(f"{INLINE.pattern}|{RUBY.pattern}")
-TITLE = re.compile(r'<h2 class="newLyricTitle__main">\s*(.*?)<span', re.S)
+TITLE = re.compile(r'<h2 class="newLyricTitle__main">\s*([^<]*)(?=<span(?! class="ruby")|</h2>)', re.S)
 ARTIST = re.compile(r'/artist/\d+/"[^>]*>\s*<span itemprop="name">(.*?)</span>', re.S)
 
 
@@ -166,16 +166,24 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
     phonetic = []
     for candidate in urls:
         page = fetch(candidate)
-        heading, credit, lyric = TITLE.search(page), ARTIST.search(page), BLOCK.search(page)
+        # Ruby spans can precede the heading's trailing label. Preserve
+        # the complete title including any version after the last ruby.
+        heading = TITLE.search(READING.sub(r"\1", page))
+        credit, lyric = ARTIST.search(page), BLOCK.search(page)
         if not (heading and credit and lyric):
             continue
         credited = unescape(TAG.sub("", credit[1])).strip()
         if not url and artist and normalized(credited) != normalized(artist):
             continue
         exact = url or same_title(heading[1], title)
-        if not exact and not (allow_romaji and normalized(artist or "")
-                              and romanized_title_matches(heading[1], title)):
-            continue
+        if not exact:
+            if not (allow_romaji and normalized(artist or "")):
+                continue
+            # Prefer the publisher's contextual reading over a dictionary
+            # guess for ambiguous kanji.
+            reading = TITLE.search(READING.sub(r"\2", page))
+            if not reading or not romanized_title_matches(reading[1], title):
+                continue
         body = READING.sub(lambda match: match[1], lyric[1])
         body = re.sub(r"<br\s*/?>", "\n", body, flags=re.I)
         lines = [line.strip() for line in unescape(TAG.sub("", body)).splitlines() if line.strip()]

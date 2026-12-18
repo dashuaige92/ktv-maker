@@ -48,3 +48,17 @@ class RomanizedReferenceTests(unittest.TestCase):
                     page("Blue Sky" if "ab1/" in url else "空 ～Blue Sky～"))):
             result = utaten.lyric_lines("Sora - Blue Sky -", "Cloud", allow_romaji=True)
         self.assertTrue(result[2].endswith("ab2/"))
+
+    def test_contextual_heading_reading_keeps_version(self):
+        ruby = ('<span class="ruby"><span class="rb">天</span>'
+                '<span class="rt">そら</span></span>')
+        good = page(ruby + " ～Blue Sky～")
+        self.assertTrue(self.search(good)[0])
+        self.assertFalse(self.search(good, enabled=False)[0])
+        self.assertFalse(self.search(page(ruby + " ～Blue Sky～ Live"))[0])
+        self.assertFalse(self.search(page(ruby + " Blue Sky", "Mist"))[0])
+        self.assertFalse(self.search(good, page("空 Blue Sky"))[0])
+
+    def test_heading_without_trailing_label(self):
+        good = page("空 Blue Sky").replace("Sky<span>", "Sky</h2>")
+        self.assertTrue(self.search(good)[0])
