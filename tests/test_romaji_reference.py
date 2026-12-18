@@ -98,6 +98,24 @@ class RomanizedReferenceTests(unittest.TestCase):
                        for c in fetch.call_args_list[:2]]
             self.assertEqual(queries, ["Blue Sky Cloud うたてん", f"{title} Cloud うたてん"])
 
+    def test_artist_search_after_both_title_queries_miss(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        module = Mock()
+        module.converter.return_value.convert.side_effect = lambda name: [
+            {"hepburn": name.replace("空", "sora")}]
+        urls = [f"https://utaten.com/lyric/cd{i}/" for i in range(6)]
+        for last, expected in [("空 Blue Sky", urls[4]), ("空 Blue Sky Live", "")]:
+            responses = ["", "", " ".join(urls), page("空"), page("Blue Sky"),
+                         page("空 Blue Sky", "Mist"), page("空 Night Wind"), page(last)]
+            with patch.dict(sys.modules, interleaved=module), patch.object(
+                    utaten, "fetch", side_effect=responses) as fetch:
+                result = utaten.lyric_lines("Sora - Blue Sky -", "Cloud", allow_romaji=True)
+            self.assertEqual(result[2], expected)
+            self.assertEqual(fetch.call_count, 8)
+            self.assertEqual(parse_qs(urlsplit(fetch.call_args_list[2].args[0]).query)["p"],
+                             ["Cloud うたてん"])
+
     def test_artist_search_is_opt_in(self):
         with patch.object(utaten, "fetch", return_value="") as fetch:
             self.assertFalse(utaten.lyric_lines("Sora", "Cloud")[0])

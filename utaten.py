@@ -172,10 +172,11 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
                 urls = search(title)
             except (OSError, ValueError):
                 return [], artist, ""
-        # A Japanese-only listing may share no words with a romanized
-        # base title. Change discovery only, keeping the same page budget.
+        # Artist listings can also contain the full Japanese heading when
+        # neither the subtitle nor the Topic spelling is indexed.
         if (not urls and allow_romaji and normalized(artist or "")
-                and re.fullmatch(r"[A-Za-z][A-Za-z '’]*", title.strip())):
+                and (search_title != title
+                     or re.fullmatch(r"[A-Za-z][A-Za-z '’]*", title.strip()))):
             try:
                 urls = search("")
             except (OSError, ValueError):
