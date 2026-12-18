@@ -206,8 +206,8 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
             lyric = matched_lyrics(candidates, artist, duration, override.get("candidate"),
                                    job / "source.lrc", verify_timing, verify_artist=verify_artist)
         except LyricsNeeded as error:
-            print(f"{video_id}: {error}. Trying Japanese subtitles.", flush=True)
-            lyric = subtitle_lyrics(video_id, duration, title, artist or "", override, job)
+            print(f"{video_id}: {error}. Checking published lyrics for Whisper timing.", flush=True)
+            lyric = None
         if lyric is not None:
             return title, artist or "", lyric, backing
 
@@ -228,15 +228,6 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
             lyric = estimate(lines, "provided")
             if lyric:
                 return title, artist or "", lyric, backing
-        tried = set()
-        for entry in candidates[:3]:
-            plain = entry.get("plainLyrics") or ""
-            if plain in tried:
-                continue
-            tried.add(plain)
-            lyric = estimate(plain_lines(plain), "LRCLIB")
-            if lyric:
-                return title, artist or entry.get("artistName") or "", lyric, backing
         lines, credited, url = reference_lines(title, artist, override.get("utaten_url", ""), candidates, duration,
                                                allow_romaji=allow_romaji)
         for alias in [None, *reference_aliases]:
@@ -249,8 +240,21 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
             if lyric:
                 print(f"{video_id}: lyric text from {url}", flush=True)
                 return title, artist or credited or "", lyric, backing
-    print(f"{video_id}: No usable lyric timing. Trying lyric OCR.", flush=True)
-    return title, artist or "", draft_missing_lyrics(video_id, override, job), backing
+        tried = set()
+        for entry in candidates[:3]:
+            plain = entry.get("plainLyrics") or ""
+            if plain in tried:
+                continue
+            tried.add(plain)
+            lyric = estimate(plain_lines(plain), "LRCLIB")
+            if lyric:
+                return title, artist or entry.get("artistName") or "", lyric, backing
+    if not provided:
+        print(f"{video_id}: No usable Whisper timing. Trying Japanese subtitles.", flush=True)
+        lyric = subtitle_lyrics(video_id, duration, title, artist or "", override, job)
+        if lyric is not None:
+            return title, artist or "", lyric, backing
+    raise LyricsNeeded("No usable timing from timed LRC, published lyrics with Whisper, or verified subtitles.")
 
 
 def matched_lyrics(candidates, artist, duration, candidate, lyric, verify_timing, *, verify_artist=False):
@@ -321,39 +325,6 @@ def subtitle_lyrics(video_id, duration, title, artist, override, job):
     save_json(lyric, result)
     print(f"{video_id}: using Japanese subtitles from {lyric}", flush=True)
     return lyric
-
-
-def draft_missing_lyrics(video_id, override, job):
-    from lyric_ocr import DEFAULT_REGION
-
-    region = override.get("ocr_region", DEFAULT_REGION)
-    if (not isinstance(region, (tuple, list)) or len(region) != 4
-            or any(type(value) not in (int, float) for value in region)):
-        raise ValueError("ocr_region must contain four numeric coordinates")
-    report = job / "ocr-report.json"
-    draft = job / "ocr-draft.lrc"
-    usable_statuses = {"draft_ready", "review_required"}
-    result = json.loads(report.read_text(encoding="utf-8")) if report.is_file() else {}
-    if result.get("region") != list(region) or (
-            result.get("status") in usable_statuses and not draft.is_file()):
-        videos = [path for path in job.glob("ocr-source.*") if path.suffix in {".mp4", ".webm", ".mkv"}]
-        if videos:
-            video = videos[0]
-        else:
-            video = Path(run(*yt_dlp_args(), "--no-playlist",
-                             "--socket-timeout", "20", "--match-filter", "!is_live",
-                             "--print", "after_move:filepath", "-f", "bv[height<=720]/b[height<=720]",
-                             "-o", job / "ocr-source.%(ext)s", "--", YOUTUBE + video_id).splitlines()[-1])
-        print(f"{video_id}: extracting onscreen lyric timing", flush=True)
-        run(ROOT / "lyric_ocr.py", video, job, "--region", *region)
-        result = json.loads(report.read_text(encoding="utf-8"))
-    if result.get("status") in usable_statuses:
-        parse_lrc(draft.read_text(encoding="utf-8-sig"))
-        print(f"{video_id}: using OCR lyrics from {draft}", flush=True)
-        return draft
-    if result.get("status") == "no_draft":
-        raise LyricsNeeded(f"OCR did not find enough stable captions. See {report} or supply a timed LRC.")
-    raise ValueError(f"Unexpected OCR status in {report}")
 
 
 def publish(record, upload_title, channel, previous=None):

@@ -85,7 +85,8 @@ class TopicTests(unittest.TestCase):
     def test_topic_aliases_need_vocals(self, exists, save, transcribe, lines, subtitles,
                                        verify, split, search, credits, song, model):
         wrong = "[00:01.00]A boat of paper"
-        search.side_effect = [[], [], [], [dict(id=3, duration=90, syncedLyrics=wrong)]]
+        search.side_effect = [[], [], [], [
+            dict(id=3, duration=90, syncedLyrics=wrong, plainLyrics="A boat of paper")]]
         verse = ["朝の湖に", "小さな星を描く"]
         lines.side_effect = [([], "Cloud", ""), (verse, "雲", "fixture")]
         transcribe.return_value = "[00:02.00]朝の湖に\n[00:06.00]小さな星を描く"
@@ -94,6 +95,7 @@ class TopicTests(unittest.TestCase):
         search.assert_called_with("Lake", "Cloud")
         verify.assert_called_once()
         lines.assert_called_with("湖", "雲")
-        self.assertEqual(transcribe.call_args.args[0], verse)
+        transcribe.assert_called_once_with(verse, job / "lead-vocal.flac", 90, "model", job, None)
+        subtitles.assert_not_called()
         self.assertEqual(result[:2], ("Lake - Morning light -", "Cloud"))
         save.assert_called_once_with(job / "transcription-draft.lrc", transcribe.return_value)

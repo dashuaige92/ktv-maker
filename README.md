@@ -153,15 +153,13 @@ Matching UtaTen readings take precedence over embedded Japanese furigana, with i
 
 ### When timed lyrics are missing
 
-The batch checks localized YouTube Music credits first and searches by title when artist credits are unavailable. It tries the closest LRCLIB durations first. For a duration mismatch beyond two seconds, it checks vocal anchors across the recording and shifts the existing LRC when they agree on a common offset. It can generate new timestamps when they do not. If no candidate supplies usable timing, the batch checks human-provided Japanese subtitles. It verifies sung cues against UtaTen and retains source timestamps in `subtitle-draft.lrc`. For live performances with alternate lyrics, set `subtitle_ranges` to reviewed pairs of start and end times in source seconds.
+The batch checks localized YouTube Music credits first and searches by title when artist credits are unavailable. It tries the closest LRCLIB durations first. For a duration mismatch beyond two seconds, it checks vocal anchors across the recording and shifts the existing LRC when they agree on a common offset. It can generate new timestamps when they do not.
 
-If there are no verified subtitle lyrics, the batch checks plain LRCLIB lyrics and then UtaTen. It uses Faster Whisper on the isolated lead vocal to estimate line timestamps and retains the published text. For Japanese lyrics with incomplete transcript matches, the configured NextFire model can estimate whole-song timing and cross-check it against Whisper. The batch caches the transcript and writes `transcription-draft.lrc` when the match passes its checks. The acoustic aligner can then refine the sweep. Unsafe furigana annotations are skipped and the original lyric text and timing are preserved.
+If no candidate supplies usable timing, the batch first looks for matching UtaTen lyrics and uses Faster Whisper on the isolated lead vocal to estimate line timestamps. Plain LRCLIB lyrics are the next reference option. For Japanese lyrics with incomplete transcript matches, the configured NextFire model can estimate whole-song timing and cross-check it against Whisper. The batch retains the published text, caches the transcript, and writes `transcription-draft.lrc` when the match passes its checks. The acoustic aligner can then refine the sweep.
 
 Install the optional local dependency with `python -m pip install faster-whisper`. The batch discovers local Hugging Face model snapshots under `work/models/whisper`. Use `--whisper-model` on the CLI or `whisper_model` in the worker config to point to a specific local Faster Whisper model directory. An explicit `lyrics` override takes precedence and accepts timed LRC or plain lyrics.
 
-When there is no usable timing from those sources, the batch tries OCR on the source video. It saves `ocr-draft.lrc` and `ocr-report.json` under `work/playlist-jobs/VIDEO_ID/` when it finds enough stable captions. Otherwise the scheduled worker moves the song to Failed.
-
-The default scan covers the lower part of the picture. For captions elsewhere, set a song's `ocr_region` to four normalized coordinates, for example `[0.80, 0.15, 0.94, 0.85]` for a vertical caption area on the right. Changing the region triggers a fresh scan. Supply a manually timed LRC when there are no readable onscreen lyrics.
+If Whisper cannot supply usable timing, automatic lookup checks human-provided Japanese subtitles. It verifies sung cues against UtaTen and retains source timestamps in `subtitle-draft.lrc`. For live performances with alternate lyrics, set `subtitle_ranges` to reviewed pairs of start and end times in source seconds. If every automatic source is exhausted, the worker reports that usable lyrics are needed.
 
 ### Replace an upload after editing a render
 
