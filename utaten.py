@@ -305,7 +305,12 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
             lambda m: f'<span class="ruby"><span class="rb">{m[1] or m[2]}</span>'
                       f'<span class="rt">{m[3]}</span></span>', title_page)
         heading = title_text(READING.sub(r"\1", title_page))
-        credit, lyric = ARTIST.search(page), lyric_block(page)
+        # Strip complete pronunciation pairs before matching the artist.
+        # Otherwise the first nested closing span truncates the credit,
+        # or native ruby adds the pronunciation to the artist name.
+        credit_page = HTML_RUBY.sub(lambda m: m[1] or m[2], page)
+        credit_page = READING.sub(r"\1", credit_page)
+        credit, lyric = ARTIST.search(credit_page), lyric_block(page)
         if not (heading and credit and lyric):
             continue
         credited = unescape(TAG.sub("", credit[1])).strip()

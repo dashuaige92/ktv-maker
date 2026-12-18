@@ -301,3 +301,13 @@ class RomanizedReferenceTests(unittest.TestCase):
         self.assertEqual(result[2], "https://utaten.com/lyric/ab13/")
         self.assertEqual([call.args[0] for call in fetch.call_args_list[1:]],
                          [f"https://utaten.com/lyric/ab{i}/" for i in (11, 12, 13)])
+
+    def test_artist_reading_preserves_full_credit(self):
+        for name in ('<ruby>Cloud<rt>くらうど</rt></ruby>',
+                     '<span class="ruby"><span class="rb">Cloud</span>'
+                     '<span class="rt">くらうど</span></span>'):
+            with self.subTest(name=name):
+                self.assertEqual(self.search(page("空 Blue Sky", name))[0],
+                                 ["風を集めて", "青い舟に乗る"])
+                self.assertFalse(self.search(page("空 Blue Sky", name + " Duo"))[0])
+                self.assertFalse(self.search(page("空 Blue Sky Live", name))[0])
