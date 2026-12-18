@@ -19,7 +19,7 @@ from lookup import music_video_credits, credit_key, get_json, lookup_song, lyric
 from lyric_timing import plain_lines, retime_lyrics, transcribe_lines
 from subtitle_lyrics import caption_lrc
 from upload import DEFAULT_VISIBILITY, VISIBILITIES, save_json
-from utaten import lyric_lines
+from utaten import lyric_lines, romanized_title_matches
 
 
 ROOT = Path(__file__).resolve().parent
@@ -135,6 +135,31 @@ def reference_lines(title, artist, url, candidates, duration, *, allow_romaji=Fa
     return result
 
 
+def subtitle_candidates(title, artist, duration):
+    """Search a shared English subtitle but verify the complete Japanese title."""
+    match = re.fullmatch(r"[A-Za-z][A-Za-z '’]*\s+[-–—]\s*"
+                         r"([A-Za-z0-9]+(?:\s+[A-Za-z0-9]+)+)\s*[-–—]", title.strip())
+    if not match or not credit_key(artist):
+        return []
+    try:
+        records = get_json("https://lrclib.net/api/search", track_name=match[1], artist_name=artist)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(records, list):
+        return []
+    matches = []
+    for entry in records[:20]:
+        if not isinstance(entry, dict):
+            continue
+        name, singer, seconds = entry.get("trackName"), entry.get("artistName"), entry.get("duration")
+        if (isinstance(name, str) and isinstance(singer, str)
+                and credit_key(singer) == credit_key(artist)
+                and isinstance(seconds, (int, float)) and abs(seconds - duration) <= 2
+                and romanized_title_matches(name, title)):
+            matches.append(entry)
+    return matches if len(matches) == 1 else []
+
+
 def timed_lyrics(video_id, audio, duration, args, override, job):
     if all(override.get(key) for key in ("title", "artist")):
         metadata = {key: override[key] for key in ("title", "artist")}
@@ -199,6 +224,8 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
                     base = subtitle[1].strip()
                     candidates = [entry for entry in lyric_candidates(base, artist)
                                   if abs((entry.get("duration") or 0) - duration) <= 2]
+                    if not candidates:
+                        candidates = subtitle_candidates(title, artist, duration)
                     if (base, artist) not in reference_aliases:
                         reference_aliases.append((base, artist))
         candidates.sort(key=lambda entry: abs((entry.get("duration") or 0) - duration))

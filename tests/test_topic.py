@@ -99,3 +99,25 @@ class TopicTests(unittest.TestCase):
         subtitles.assert_not_called()
         self.assertEqual(result[:2], ("Lake - Morning light -", "Cloud"))
         save.assert_called_once_with(job / "transcription-draft.lrc", transcribe.return_value)
+
+    @patch("batch.get_json")
+    def test_subtitle_search_requires_unique_full_reading(self, fetch):
+        import sys
+        from unittest.mock import Mock
+
+        module = Mock()
+        module.converter.return_value.convert.side_effect = lambda name: [
+            {"hepburn": name.replace("空", "sora").replace("そら", "sora")}]
+        title = "Sora - Silver Dawn -"
+        good = dict(trackName="空 ～Silver Dawn～", artistName="Cloud", duration=91,
+                    plainLyrics="風の舟で朝を待つ")
+        fetch.return_value = [dict(good, artistName="Rain"), dict(good, duration=94),
+                              dict(good, trackName="空 Silver Dawn Live"), good]
+        with patch.dict(sys.modules, interleaved=module):
+            self.assertEqual(batch.subtitle_candidates(title, "Cloud", 90), [good])
+            fetch.assert_called_once_with("https://lrclib.net/api/search",
+                                          track_name="Silver Dawn", artist_name="Cloud")
+            fetch.return_value.append(dict(good, trackName="そら Silver Dawn"))
+            self.assertEqual(batch.subtitle_candidates(title, "Cloud", 90), [])
+            fetch.side_effect = TimeoutError()
+            self.assertEqual(batch.subtitle_candidates(title, "Cloud", 90), [])
