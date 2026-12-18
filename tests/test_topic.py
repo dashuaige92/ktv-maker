@@ -152,6 +152,20 @@ class TopicTests(unittest.TestCase):
 
 class LocalizedSubtitleTests(unittest.TestCase):
     @patch("batch.get_json")
+    def test_latin_subtitle_separators_require_unique_recording(self, fetch):
+        title = "Fune - Quiet Sky -"
+        full = dict(trackName="Fune ～Quiet Sky～", artistName="Reed", duration=91,
+                    plainLyrics="Evening sails across the bay")
+        records = [dict(full, trackName="Quiet Sky"), dict(full, artistName="Mist"),
+                   dict(full, duration=93), dict(full, trackName="Fune Quiet Sky Live"), full]
+        fetch.return_value = records
+        self.assertEqual(batch.subtitle_candidates(title, "Reed", 90), [full])
+        records.append(dict(full, trackName="Fune (Quiet Sky)"))
+        self.assertEqual(batch.subtitle_candidates(title, "Reed", 90), [])
+        fetch.side_effect = [[], [dict(full, trackName="Fune"), full]]
+        self.assertEqual(batch.subtitle_candidates(title, "Reed", 90), [full])
+
+    @patch("batch.get_json")
     def test_localized_title_with_different_separators(self, fetch):
         title = "星舟 - Quiet Sky -"
         good = dict(trackName="星舟 ～Quiet Sky～", artistName="Reed", duration=91,

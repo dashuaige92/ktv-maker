@@ -158,8 +158,12 @@ def catalog_readings(title, artist, duration, *, fallback_title=None, **filters)
     if not isinstance(records, list):
         return []
     def title_matches(name, expected):
+        # Latin listings can also use brackets or waves around a subtitle.
+        # The reading matcher only handles Japanese source text.
+        if normalized(name) == normalized(expected):
+            return True
         if re.search(r"[ぁ-ヿ㐀-鿿々]", expected):
-            return normalized(name) == normalized(expected)
+            return False
         return romanized_title_matches(name, expected)
 
     matches = []
