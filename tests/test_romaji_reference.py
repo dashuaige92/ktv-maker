@@ -31,3 +31,20 @@ class RomanizedReferenceTests(unittest.TestCase):
         pages = [page("空 Blue Sky"), page("そら Blue Sky")]
         self.assertFalse(self.search(*pages)[0])
         self.assertTrue(self.search(*pages, page("Sora Blue Sky"))[2].endswith("ab2/"))
+
+    def test_subtitle_discovery_still_requires_full_heading(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        def listing(url):
+            query = parse_qs(urlsplit(url).query)["p"][0]
+            self.assertEqual(query, "Blue Sky Cloud うたてん")
+            return "https://utaten.com/lyric/ab1/ https://utaten.com/lyric/ab2/"
+
+        module = Mock()
+        module.converter.return_value.convert.return_value = [{"hepburn": "sora Blue Sky"}]
+        with patch.dict(sys.modules, interleaved=module), patch.object(
+                utaten, "fetch", side_effect=lambda url: (
+                    listing(url) if "?" in url else
+                    page("Blue Sky" if "ab1/" in url else "空 ～Blue Sky～"))):
+            result = utaten.lyric_lines("Sora - Blue Sky -", "Cloud", allow_romaji=True)
+        self.assertTrue(result[2].endswith("ab2/"))

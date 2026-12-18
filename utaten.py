@@ -150,7 +150,16 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
     if url:
         urls = [validated_url(url)]
     else:
-        query = " ".join(filter(None, (title, artist, "うたてん")))
+        search_title = title
+        if allow_romaji and artist:
+            # Japanese listings may share only the subtitle with the Topic
+            # spelling. Keep the original title for all identity checks below.
+            parts = re.fullmatch(
+                r"[A-Za-z][A-Za-z '’]*\s+[-–—]\s*"
+                r"([A-Za-z0-9]+(?:\s+[A-Za-z0-9]+)+)\s*[-–—]", title.strip())
+            if parts:
+                search_title = parts[1]
+        query = " ".join(filter(None, (search_title, artist, "うたてん")))
         listing = unquote(fetch("https://search.yahoo.co.jp/search?" + urlencode({"p": query})))
         urls = list(dict.fromkeys(re.findall(r"https://utaten\.com/lyric/[a-z]{2}\d+/?", listing)))[:5]
     matches = []
