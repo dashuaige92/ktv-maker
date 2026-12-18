@@ -1,3 +1,4 @@
+import json
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -30,6 +31,12 @@ class MonitorTests(unittest.TestCase):
                 db.execute("UPDATE tracks SET result='failed'")
                 db.commit()
                 first = pending(monitor.snapshot(), {})[video]
+                repair = root / "repair-0123456789abcdef"
+                repair.mkdir()
+                (repair / "plan.json").write_text(json.dumps(
+                    {"evidence": {video: {"id": first, "files": ["private.mp4"]}}}))
+                commit = "a" * 40
+                (repair / "verified.json").write_text(json.dumps(f"Verified Oracle release {commit}."))
 
                 for _ in range(2):
                     self.assertEqual(repair_jobs.enqueue(db, {video: first}), [video])
@@ -38,6 +45,14 @@ class MonitorTests(unittest.TestCase):
                     data = monitor.snapshot()
                     attempt = data["songs"][0]["attempt"]
                     self.assertTrue(data["songs"][0]["automatic_retry"])
+                    latest, *earlier = data["songs"][0]["failures"]
+                    self.assertEqual(latest["attempt"], attempt)
+                    self.assertIsInstance(latest["failed_at"], int)
+                    original = earlier[-1]
+                    self.assertEqual(original["repairs"][0]["commit"], commit)
+                    self.assertNotIn("private.mp4", json.dumps(original))
+                    self.assertEqual(earlier[0]["retry_attempt"], attempt)
+                    self.assertEqual(monitor.snapshot()["songs"][0]["failures"], data["songs"][0]["failures"])
                     self.assertEqual(pending(data, {"done": {video: first}}),
                                      {video: attempt})
                     self.assertEqual(pending(data, {"done": {video: attempt}}), {})

@@ -107,6 +107,42 @@ def waiting(db, channel):
     return [g for g in groups.values() if g["items"] or g["importing"]]
 
 
+def repair_history():
+    """Read existing repair receipts without publishing raw evidence or model output."""
+    history = {}
+    rounds = read(ROOT / "cloud-state.json").get("rounds", {})
+    for folder in ROOT.glob("repair-*"):
+        batch = re.fullmatch(r"repair-([0-9a-f]{16})(?:-(\d+))?", folder.name)
+        if not batch:
+            continue
+        plan = folder / "plan.json"
+        evidence = read(plan).get("evidence", {})
+        if not evidence:
+            continue
+        verified = folder / "verified.json"
+        release = re.match(r"Verified Oracle release ([0-9a-f]{40})\.", str(read(verified)))
+        number = int(batch[2] or 0)
+        state = rounds.get(batch[1], {})
+        try:
+            prepared = plan.stat().st_mtime
+            deployed = verified.stat().st_mtime if release else None
+        except OSError:
+            continue
+        outcome = "Outcome unavailable"
+        if release:
+            outcome = "Release verified"
+        elif state.get("number") == number + 1:
+            outcome = state.get("outcome", outcome)
+        repair = dict(round=number + 1, prepared_at=prepared, verified_at=deployed,
+                      commit=release[1] if release else None, outcome=outcome)
+        for video, item in evidence.items():
+            if type(item.get("id")) is int:
+                history.setdefault((video, item["id"]), []).append(repair)
+    for repairs in history.values():
+        repairs.sort(key=lambda repair: repair["prepared_at"])
+    return history
+
+
 def snapshot():
     history = journal()
     config = read(ROOT / "playlist-worker.json")
@@ -118,11 +154,11 @@ def snapshot():
     with closing(sqlite3.connect((JOBS / f"backlog-{channel}.sqlite3").resolve().as_uri()+"?mode=ro",
                                  uri=True)) as db:
         db.row_factory = sqlite3.Row
-        rows = list(db.execute("""SELECT t.*, r.retry, EXISTS (
-                                   SELECT 1 FROM tracks parent
+        rows = list(db.execute("""SELECT t.*, r.retry, (
+                                   SELECT parent.id FROM tracks parent
                                    WHERE parent.id=CAST(substr(r.comment, 8) AS INTEGER)
                                      AND r.comment='repair:' || parent.id AND parent.video=t.video
-                               ) AS automatic_retry
+                               ) AS repair_parent
                                FROM tracks t JOIN requests r ON t.request=r.id
                                WHERE t.result IS NOT 'cancelled' ORDER BY t.id DESC"""))
         pending = waiting(db, channel)
@@ -140,15 +176,21 @@ def snapshot():
         if state.get("video_id") and state.get("uploaded_at"):
             uploaded[state["video_id"]] = state["uploaded_at"]
     songs = {}
+    repairs = repair_history()
+    retries = {row["repair_parent"]: row["id"] for row in rows if row["repair_parent"]}
     live = subprocess.check_output(["systemctl", "--user", "show", "ktv-worker.service",
                                     "-p", "MainPID", "--value"], text=True).strip()
     for row in rows:
         v = row["video"]
         if not re.fullmatch(ID, v):
             continue
+        stamp = times.get(row["id"], {})
+        failure = dict(attempt=row["id"], reason=row["reason"], failed_at=stamp["finished"] if stamp else None,
+                       retry_attempt=retries.get(row["id"]), repairs=repairs.get((v, row["id"]), []))
         if v in songs:
             if row["result"] == "failed":
                 songs[v]["past"].append(row["reason"])
+                songs[v]["failures"].append(failure)
             continue
         runs = history.get("runs", {}).get(v, [])
         run = runs[-1] if runs else {}
@@ -162,7 +204,6 @@ def snapshot():
             elif run.get("outcome") == "Deferred":
                 status = "Deferred"
         url = receipt.get("url") or row["url"]
-        stamp = times.get(row["id"], {})
         queued = stamp["queued"] if stamp else None
         finished = stamp["finished"] if stamp else None
         started = run.get("start")
@@ -173,8 +214,8 @@ def snapshot():
         upload_time = uploaded.get((url or "").split("=")[-1]) if status == "Completed" else None
         songs[v] = dict(queued_at=queued, started_at=started, finished_at=finished, uploaded_at=upload_time,
                         id=v, title=receipt.get("title") or run.get("title") or titles.get(v) or v,
-                        status=status, retry=bool(row["retry"]), automatic_retry=bool(row["automatic_retry"]),
-                        reason=row["reason"], past=[],
+                        status=status, retry=bool(row["retry"]), automatic_retry=bool(row["repair_parent"]),
+                        reason=row["reason"], past=[], failures=[failure] if row["result"] == "failed" else [],
                         url=url, flagged=bool(row["flagged"]),
                         runs=runs, fix=fixes.get(v), listed=v in failed, attempt=row["id"])
     for v in failed - songs.keys():

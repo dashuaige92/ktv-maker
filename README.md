@@ -360,6 +360,9 @@ The monitor reads the backlog in read-only mode, polls local receipts and stores
 boundaries from the worker journal. Historical runs use the available log markers.
 Run time ends at upload handoff or failure and excludes queue and confirmation waits.
 The Failed playlist count includes pending retries until YouTube confirms success.
+Expand a song under Song history to see its failed attempts, saved debugger
+outcomes and links to verified repair commits. Automatic retries show the next
+attempt number. Older attempts may be missing timestamps or repair outcomes.
 
 ## Debugger ownership and usage
 
