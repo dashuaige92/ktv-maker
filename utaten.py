@@ -166,8 +166,15 @@ def validated_url(url):
     return BASE + parts.path
 
 
+def title_dividers(name):
+    # A paired long mark can frame an English subtitle. Preserve vowel
+    # length in the Japanese stem and require the entire subtitle.
+    return re.sub(r"ー\s*([A-Za-z0-9]+(?:\s+[A-Za-z0-9]+)+)\s*ー$", r" - \1 -", name)
+
+
 def same_title(heading, title):
-    name = unescape(heading).strip()
+    title = title_dividers(title.strip())
+    name = title_dividers(unescape(heading).strip())
     if normalized(name) == normalized(title):
         return True
     base = re.split(r"\s+(?:feat\.|featuring\b|ft\.)\s*", name, maxsplit=1, flags=re.I)[0]
@@ -175,7 +182,8 @@ def same_title(heading, title):
 
 
 def romanized_title_matches(heading, title):
-    name = unescape(heading).strip()
+    title = title_dividers(title.strip())
+    name = title_dividers(unescape(heading).strip())
     if not (re.search(r"[ぁ-ヿ]", name) or KANJI.search(name)):
         return False
     key = normalized(title)

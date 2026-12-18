@@ -89,6 +89,13 @@ class RomanizedReferenceTests(unittest.TestCase):
                 utaten, "fetch", side_effect=[" ".join(urls), *pages, "", ""]):
             return utaten.lyric_lines("Sora - Blue Sky -", "Cloud", allow_romaji=enabled)
 
+    def test_paired_long_marks_frame_only_the_english_subtitle(self):
+        self.assertTrue(self.search(page("空ーBlue Skyー"))[0])
+        self.assertFalse(self.search(page("空ーBlue Skyー Live"))[0])
+        self.assertFalse(self.search(page("空ーBlue Skyー", "Mist"))[0])
+        self.assertFalse(self.search(page("空ーNight Skyー"))[0])
+        self.assertEqual(utaten.title_dividers("スターーBlue Skyー"), "スター - Blue Sky -")
+
     def test_styled_subtitle_and_version_before_lyrics_label(self):
         def styled(extra="", artist="Cloud"):
             title = ('空<span class="subtitle"> ～Blue Sky～</span>'
