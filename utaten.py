@@ -200,7 +200,10 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
         page = fetch(candidate)
         # Ruby spans can precede the heading's trailing label. Preserve
         # the complete title including any version after the last ruby.
-        heading = TITLE.search(READING.sub(r"\1", page))
+        # Layout breaks can split a Japanese title from its Latin subtitle.
+        # Keep all text on both sides for the exact and phonetic checks.
+        title_page = re.sub(r"<(?:br|wbr)\s*/?>", " ", page, flags=re.I)
+        heading = TITLE.search(READING.sub(r"\1", title_page))
         credit, lyric = ARTIST.search(page), BLOCK.search(page)
         if not (heading and credit and lyric):
             continue
@@ -221,7 +224,7 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
                     return match[2]
                 return match[1]
 
-            reading = TITLE.search(READING.sub(title_reading, page))
+            reading = TITLE.search(READING.sub(title_reading, title_page))
             if not reading or not romanized_title_matches(reading[1], title):
                 continue
         body = READING.sub(lambda match: match[1], lyric[1])

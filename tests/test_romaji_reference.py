@@ -154,3 +154,13 @@ class RomanizedReferenceTests(unittest.TestCase):
         self.assertFalse(self.search(page(heading + " Live"))[0])
         self.assertFalse(self.search(page(heading, "Mist"))[0])
         self.assertFalse(self.search(good, enabled=False)[0])
+
+    def test_layout_breaks_keep_complete_title_and_lyric_lines(self):
+        ruby = ('<span class="ruby"><span class="rb">天</span>'
+                '<span class="rt">そら</span></span>')
+        for base in ("Sora", ruby):
+            heading = base + "<br />～Blue<wbr>Sky～"
+            with self.subTest(base=base):
+                self.assertEqual(self.search(page(heading))[0], ["風を集めて", "青い舟に乗る"])
+                self.assertFalse(self.search(page(heading + "<BR>Live"))[0])
+                self.assertFalse(self.search(page(heading, "Mist"))[0])
