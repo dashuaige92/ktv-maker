@@ -185,3 +185,35 @@ class LocalizedSubtitleTests(unittest.TestCase):
         full = dict(base, trackName="星舟【Quiet Sky】")
         fetch.side_effect = [[], [base, full]]
         self.assertEqual(batch.subtitle_candidates("星舟 - Quiet Sky -", "Reed", 90), [full])
+
+    @patch("batch.whisper_model", return_value="model")
+    @patch("batch.lookup_song", return_value=(
+        dict(title="Fune - Quiet River -", artist="Reed", channel="Reed - Topic"), None))
+    @patch("batch.music_video_credits", return_value=("Fune - Quiet River -", None))
+    @patch("batch.lyric_candidates", return_value=[])
+    @patch("batch.get_json", return_value=[
+        dict(trackName="舟", artistName="Reed", duration=89)])
+    @patch("batch.romanized_title_matches", side_effect=lambda name, title: title == "Fune")
+    @patch("batch.split_track", return_value=Path("fixture/backing.flac"))
+    @patch("batch.subtitle_lyrics", return_value=None)
+    @patch("batch.lyric_lines")
+    @patch("batch.transcribe_lines")
+    @patch("batch.save_json")
+    @patch("pathlib.Path.is_file", return_value=False)
+    def test_native_catalog_spelling_requires_vocals(self, exists, save, transcribe, lines,
+                                                     subtitles, split, reading, fetch, search,
+                                                     credits, song, model):
+        verse = ["夜明けの舟を", "小さな川に浮かべよう"]
+        lines.side_effect = lambda title, artist, *args, **kwargs: (
+            verse if title == "舟" else [], artist, "fixture")
+        job = Path("fixture")
+        args = SimpleNamespace(nextfire=None)
+        timed = "[00:01.00]夜明けの舟を\n[00:04.00]小さな川に浮かべよう"
+        transcribe.side_effect = [None, timed]
+        with self.assertRaises(batch.LyricsNeeded):
+            batch.timed_lyrics("source", None, 90, args, {}, job)
+        save.assert_not_called()
+        result = batch.timed_lyrics("source", None, 90, args, {}, job)
+        self.assertEqual(result[:2], ("Fune - Quiet River -", "Reed"))
+        transcribe.assert_called_with(verse, job / "lead-vocal.flac", 90, "model", job, None)
+        save.assert_called_once_with(job / "transcription-draft.lrc", timed)

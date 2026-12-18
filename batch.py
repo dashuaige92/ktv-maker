@@ -248,6 +248,15 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
                                   if abs((entry.get("duration") or 0) - duration) <= 2]
                     if not candidates:
                         candidates = subtitle_candidates(title, artist, duration)
+                        # A unique, duration-checked catalog reading can supply
+                        # the native spelling even when its lyrics are missing.
+                        # Use it only for reference lookup before vocal matching.
+                        if candidates:
+                            native = candidates[0]["trackName"].strip()
+                            if (re.search(r"[ぁ-ヿ㐀-鿿々]", native)
+                                    and normalized(native) != normalized(title)
+                                    and (native, artist) not in reference_aliases):
+                                reference_aliases.append((native, artist))
                     if (base, artist) not in reference_aliases:
                         reference_aliases.append((base, artist))
         candidates.sort(key=lambda entry: abs((entry.get("duration") or 0) - duration))
