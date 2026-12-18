@@ -18,11 +18,29 @@ READING = re.compile(
     r'<span class="rt"[^>]*>(.*?)</span>\s*</span>', re.S,
 )
 # Standard HTML ruby may include fallback parentheses for older browsers.
-HTML_RUBY = re.compile(
-    r"<ruby>\s*(?:<rb>([^<>]+)</rb>|([^<>]+?))\s*"
+RUBY_PAIR = re.compile(
+    r"\s*(?:<rb>([^<>]+)</rb>|([^<>]+?))\s*"
     r"(?:<rp>[^<>]*</rp>\s*)?<rt>([^<>]+)</rt>\s*"
-    r"(?:<rp>[^<>]*</rp>\s*)?</ruby>", re.I,
+    r"(?:<rp>[^<>]*</rp>\s*)?", re.I,
 )
+# A single ruby element may annotate several successive base/reading pairs.
+RUBY_GROUP = re.compile(r"<ruby>((?:(?!</?ruby>).)*?)</ruby>", re.I | re.S)
+HTML_RUBY = re.compile(r"<ruby>" + RUBY_PAIR.pattern + r"</ruby>", re.I)
+
+
+def split_ruby_group(group):
+    content = group[1]
+    pairs = []
+    offset = 0
+    while offset < len(content):
+        pair = RUBY_PAIR.match(content, offset)
+        if not pair:
+            return group[0]
+        pairs.append(f"<ruby>{pair[0]}</ruby>")
+        offset = pair.end()
+    return "".join(pairs) if len(pairs) > 1 else group[0]
+
+
 DIV = re.compile(r"<div\b([^<>]*)>", re.I)
 DIV_BODY = re.compile(r"(.*?)</div\s*>", re.S | re.I)
 KANJI = re.compile(r"[㐀-䶿一-鿿々〆〇豈-﫿𠀀-𮯯]")
@@ -268,6 +286,7 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
         # Presentation attributes do not change native ruby pairs or breaks.
         # Keep the strict pair parser and all surrounding version text.
         page = re.sub(r"<(ruby|rb|rt|rp|br|wbr)\s+[^<>]*>", r"<\1>", page, flags=re.I)
+        page = RUBY_GROUP.sub(split_ruby_group, page)
         # Ruby spans can precede the heading's trailing label. Preserve
         # the complete title including any version after the last ruby.
         # Layout breaks can split a Japanese title from its Latin subtitle.

@@ -12,6 +12,16 @@ def page(title, artist="Cloud"):
 
 
 class RomanizedReferenceTests(unittest.TestCase):
+    def test_multiple_readings_in_one_ruby_keep_subtitle_and_version(self):
+        ruby = "<ruby>蒼<rt>そ</rt>羅<rt>ら</rt></ruby>"
+        heading = ruby + " ～Blue Sky～"
+        good = page(heading).replace("風", ruby)
+        self.assertEqual(self.search(good)[0], ["蒼羅を集めて", "青い舟に乗る"])
+        self.assertFalse(self.search(page(heading + " Live"))[0])
+        self.assertFalse(self.search(page(heading, "Mist"))[0])
+        self.assertFalse(self.search(good, good)[0])
+        self.assertFalse(self.search(page(heading.replace("</ruby>", "Live</ruby>")))[0])
+
     def test_native_ruby_and_break_attributes_keep_full_identity(self):
         ruby = ("<ruby lang='ja'><rb class='base'>天</rb><rp hidden>(</rp>"
                 "<rt lang='ja'>そら</rt><rp hidden>)</rp></ruby>")
@@ -234,6 +244,16 @@ class RomanizedReferenceTests(unittest.TestCase):
                 self.assertEqual(self.search(page(heading))[0], ["風を集めて", "青い舟に乗る"])
                 self.assertFalse(self.search(page(heading + "<BR>Live"))[0])
                 self.assertFalse(self.search(page(heading, "Mist"))[0])
+
+    def test_multiple_readings_in_one_ruby_keep_subtitle_and_version(self):
+        ruby = "<ruby>蒼<rt>そ</rt>羅<rt>ら</rt></ruby>"
+        heading = ruby + " ～Blue Sky～"
+        good = page(heading).replace("風", ruby)
+        self.assertEqual(self.search(good)[0], ["蒼羅を集めて", "青い舟に乗る"])
+        self.assertFalse(self.search(page(heading + " Live"))[0])
+        self.assertFalse(self.search(page(heading, "Mist"))[0])
+        self.assertFalse(self.search(good, good)[0])
+        self.assertFalse(self.search(page(heading.replace("</ruby>", "Live</ruby>")))[0])
 
     def test_native_ruby_preserves_context_and_version(self):
         for ruby in ("<ruby>天<rt>そら</rt></ruby>",
