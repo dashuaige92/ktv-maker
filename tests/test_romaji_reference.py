@@ -12,6 +12,18 @@ def page(title, artist="Cloud"):
 
 
 class RomanizedReferenceTests(unittest.TestCase):
+    def test_styled_lyric_container_preserves_identity_checks(self):
+        def styled(version="", artist="Cloud", token="hiragana"):
+            return page("空 ～Blue Sky～" + version, artist).replace(
+                '<div class="hiragana">',
+                f"<div lang='ja' class = 'body {token} active'>")
+
+        self.assertEqual(self.search(styled())[0], ["風を集めて", "青い舟に乗る"])
+        self.assertFalse(self.search(styled(token="hiraganaAlt"))[0])
+        self.assertFalse(self.search(styled(artist="Mist"))[0])
+        self.assertFalse(self.search(styled(" Live"))[0])
+        self.assertFalse(self.search(styled(), styled())[0])
+
     def test_styled_ruby_keeps_reading_and_removes_lyric_gloss(self):
         ruby = ("<span lang='ja' class='large ruby'>"
                 "<span class = 'rb' lang='ja'>天</span>"

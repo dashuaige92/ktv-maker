@@ -23,7 +23,8 @@ HTML_RUBY = re.compile(
     r"(?:<rp>[^<>]*</rp>\s*)?<rt>([^<>]+)</rt>\s*"
     r"(?:<rp>[^<>]*</rp>\s*)?</ruby>", re.I,
 )
-BLOCK = re.compile(r'<div\s+class="hiragana"[^>]*>(.*?)</div>', re.S)
+DIV = re.compile(r"<div\b([^<>]*)>", re.I)
+DIV_BODY = re.compile(r"(.*?)</div\s*>", re.S | re.I)
 KANJI = re.compile(r"[㐀-䶿一-鿿々〆〇豈-﫿𠀀-𮯯]")
 TIMED_MARKUP = re.compile(f"{INLINE.pattern}|{RUBY.pattern}")
 TITLE = re.compile(r'<h2 class="newLyricTitle__main">\s*([^<]*)(?=<span(?! class="ruby")|</h2>)', re.S)
@@ -70,8 +71,17 @@ def visible_lrc(source, refresh_ruby=True):
     return "".join(letters), offsets
 
 
+def lyric_block(page):
+    # Only accept a complete class token on the lyric container.
+    for tag in DIV.finditer(page):
+        classes = re.search(r"""\sclass\s*=\s*(["'])(.*?)\1""", tag[1], re.S | re.I)
+        if classes and "hiragana" in classes[2].split():
+            return DIV_BODY.match(page, tag.end())
+    return None
+
+
 def parse_page(page):
-    block = BLOCK.search(page)
+    block = lyric_block(page)
     if not block:
         return "", []
     text, annotations, length, cursor = [], [], 0, 0
@@ -262,7 +272,7 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
             lambda m: f'<span class="ruby"><span class="rb">{m[1] or m[2]}</span>'
                       f'<span class="rt">{m[3]}</span></span>', title_page)
         heading = title_text(READING.sub(r"\1", title_page))
-        credit, lyric = ARTIST.search(page), BLOCK.search(page)
+        credit, lyric = ARTIST.search(page), lyric_block(page)
         if not (heading and credit and lyric):
             continue
         credited = unescape(TAG.sub("", credit[1])).strip()
