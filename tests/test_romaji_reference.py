@@ -18,7 +18,7 @@ class RomanizedReferenceTests(unittest.TestCase):
         module.converter.return_value.convert.side_effect = lambda name: [
             {"hepburn": name.replace("空", "sora").replace("そら", "sora")}]
         with patch.dict(sys.modules, interleaved=module), patch.object(
-                utaten, "fetch", side_effect=[" ".join(urls), *pages]):
+                utaten, "fetch", side_effect=[" ".join(urls), *pages, "", ""]):
             return utaten.lyric_lines("Sora - Blue Sky -", "Cloud", allow_romaji=enabled)
 
     def test_full_reading_and_credit_required(self):
@@ -120,3 +120,16 @@ class RomanizedReferenceTests(unittest.TestCase):
         with patch.object(utaten, "fetch", return_value="") as fetch:
             self.assertFalse(utaten.lyric_lines("Sora", "Cloud")[0])
             fetch.assert_called_once()
+
+    def test_unrelated_hits_leave_remaining_budget_for_artist(self):
+        urls = [f"https://utaten.com/lyric/ef{i}/" for i in range(6)]
+        title = "Sora - Blue Sky -"
+        for final, expected in [(title, urls[4]), (title + " Live", "")]:
+            responses = [urls[0], page(title, "Mist"),
+                         urls[0].rstrip("/") + " " + urls[1], page("Blue Sky"),
+                         " ".join(urls), page("Rain"), page("Snow"), page(final)]
+            with patch.object(utaten, "fetch", side_effect=responses) as fetch:
+                result = utaten.lyric_lines(title, "Cloud", allow_romaji=True)
+            self.assertEqual(result[2], expected)
+            pages = [c.args[0] for c in fetch.call_args_list if "?" not in c.args[0]]
+            self.assertEqual(pages, urls[:5])

@@ -164,23 +164,36 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
             listing = unquote(fetch("https://search.yahoo.co.jp/search?" + urlencode({"p": query})))
             return list(dict.fromkeys(re.findall(r"https://utaten\.com/lyric/[a-z]{2}\d+/?", listing)))[:5]
 
-        urls = search(search_title)
-        # Some listings index the complete Topic spelling. Retry discovery
-        # only when the subtitle yielded no pages, sharing the five-page cap.
-        if not urls and search_title != title:
-            try:
-                urls = search(title)
-            except (OSError, ValueError):
-                return [], artist, ""
-        # Artist listings can also contain the full Japanese heading when
-        # neither the subtitle nor the Topic spelling is indexed.
-        if (not urls and allow_romaji and normalized(artist or "")
+        terms = [search_title]
+        if search_title != title:
+            terms.append(title)
+        if (allow_romaji and normalized(artist or "")
                 and (search_title != title
                      or re.fullmatch(r"[A-Za-z][A-Za-z '’]*", title.strip()))):
-            try:
-                urls = search("")
-            except (OSError, ValueError):
-                return [], artist, ""
+            terms.append("")
+
+        def discover():
+            # Unrelated hits should not suppress a more useful query. Finish
+            # each listing for ambiguity checks and share one page budget.
+            seen = set()
+            for index, term in enumerate(terms):
+                if phonetic or len(seen) >= 5:
+                    return
+                try:
+                    listing = search(term)
+                except (OSError, ValueError):
+                    if not index:
+                        raise
+                    continue
+                for link in listing:
+                    key = link.rstrip("/")
+                    if key not in seen:
+                        seen.add(key)
+                        yield link
+                        if len(seen) >= 5:
+                            return
+
+        urls = discover()
     matches = []
     phonetic = []
     for candidate in urls:
