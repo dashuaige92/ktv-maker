@@ -153,7 +153,7 @@ Matching UtaTen readings take precedence over embedded Japanese furigana, with i
 
 ### When timed lyrics are missing
 
-The batch checks localized YouTube Music credits first and searches by title when artist credits are unavailable. It tries the closest LRCLIB durations first. For a duration mismatch beyond two seconds, it checks vocal anchors across the recording and shifts the existing LRC when they agree on a common offset. It can generate new timestamps when they do not.
+The batch checks localized YouTube Music credits first and searches by title when artist credits are unavailable. For Topic uploads with a romanized title and English subtitle, the batch can recover a unique Japanese title from bilingual LRCLIB listings. It checks the artist, full subtitle and duration, then verifies timing against the vocals. It tries the closest LRCLIB durations first. For a duration mismatch beyond two seconds, it checks vocal anchors across the recording and shifts the existing LRC when they agree on a common offset. It can generate new timestamps when they do not.
 
 If no candidate supplies usable timing, the batch first looks for matching UtaTen lyrics and uses Faster Whisper on the isolated lead vocal to estimate line timestamps. Plain LRCLIB lyrics are the next reference option. For Japanese lyrics with incomplete transcript matches, the configured NextFire model can estimate whole-song timing and cross-check it against Whisper. The batch retains the published text, caches the transcript, and writes `transcription-draft.lrc` when the match passes its checks. The acoustic aligner can then refine the sweep.
 

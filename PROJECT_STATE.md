@@ -17,7 +17,7 @@ Use one fresh conversation per milestone. Read only the relevant README sections
 - astra_lyrics.py uses a separate ChatGPT login from isolated_debug.py. The worker selects GPT-6.2 Sol for new translations and reuses Astra receipts. The debugger guard measures shared weekly changes around repairs only. No paid API fallback.
 - The cloud debugger continues after failed automatic retries and inconclusive proposals within its subscription and rolling run limits. The monitor identifies automatic retries from persisted repair requests. Manual retries are excluded.
 - The private dashboard joins failed backlog attempts with retained repair workspaces and automatic retry requests. Repair preparation and verification times come from the saved receipts.
-- When timed LRC is unavailable, the batch tries UtaTen lyrics with Faster Whisper first, followed by plain LRCLIB lyrics with Whisper and verified Japanese subtitles.
+- When timed LRCLIB fails, batch.timing_references supplies UtaTen then plain LRCLIB lyrics to Faster Whisper. Verified Japanese subtitles come last. A supplied untimed lyrics file goes to Whisper first. Topic fallback can recover a unique native title from bilingual LRCLIB listings with matching artist, duration and full subtitle. Vocal verification still applies.
 
 ## Usage
 

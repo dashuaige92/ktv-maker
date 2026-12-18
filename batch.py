@@ -147,7 +147,28 @@ def subtitle_candidates(title, artist, duration):
         # Check the full reading first even when subtitle search missed it.
         base = re.split(r"\s+[-–—]", title.strip(), maxsplit=1)[0]
         matches = catalog_readings(title, artist, duration, fallback_title=base)
-    return matches if matches and len(matches) == 1 else []
+    if len(matches) == 1:
+        return matches
+    # Keep alternate timing files only for an unambiguous bilingual pair.
+    if matches and all("bilingualTitle" in row for row in matches):
+        if len({row["trackName"] for row in matches}) == 1:
+            return matches
+    return []
+
+
+def bilingual_native_title(name, title):
+    """Recognize paired Japanese and Latin titles sharing the full subtitle."""
+    parts = re.split(r"\s+[-–—]\s+[-–—]\s+", name.strip())
+    if len(parts) != 2:
+        return None
+    for native, latin in (parts, parts[::-1]):
+        if normalized(latin) != normalized(title):
+            continue
+        pair = re.fullmatch(r"([ぁ-ヿ㐀-鿿々]+)\s+[-–—]\s*(.+)", native)
+        source = re.fullmatch(r"[A-Za-z][A-Za-z '’]*\s+[-–—]\s*(.+?)\s*[-–—]", title.strip())
+        if pair and source and normalized(pair[2]) == normalized(source[1]):
+            return f"{pair[1]} - {source[1]} -"
+    return None
 
 
 def catalog_readings(title, artist, duration, *, fallback_title=None, **filters):
@@ -168,6 +189,7 @@ def catalog_readings(title, artist, duration, *, fallback_title=None, **filters)
 
     matches = []
     fallback = []
+    bilingual = []
     for entry in records[:20]:
         if not isinstance(entry, dict):
             continue
@@ -177,9 +199,81 @@ def catalog_readings(title, artist, duration, *, fallback_title=None, **filters)
                 and isinstance(seconds, (int, float)) and abs(seconds - duration) <= 2):
             if title_matches(name, title):
                 matches.append(entry)
+            elif native := bilingual_native_title(name, title):
+                bilingual.append(dict(entry, trackName=native, bilingualTitle=name))
             elif fallback_title and title_matches(name, fallback_title):
                 fallback.append(entry)
-    return matches or fallback
+    return matches or bilingual or fallback
+
+
+def recording_candidates(video_id, metadata, duration, override, job, model):
+    """Resolve catalog credits and retain alternate spellings for UtaTen."""
+    title, artist = metadata["title"], metadata["artist"]
+    reference_aliases = []
+    allow_romaji = False
+    verify_artist = False
+    candidates = lyric_candidates(title, artist)
+    if (not candidates and (metadata.get("channel") or "").endswith(" - Topic")
+            and not any(k in override for k in ("artist", "title", "candidate", "utaten_url"))
+            and not (job / "source.lrc").is_file()):
+        track, singer = music_video_credits(YOUTUBE + video_id, title, topic_id=video_id)
+        if singer and (credit_key(track), credit_key(singer)) != (credit_key(title), credit_key(artist)):
+            alternate = lyric_candidates(track, singer)
+            if alternate:
+                title, artist, candidates = track, singer, alternate
+            else:
+                reference_aliases.append((track, singer))
+        if not candidates and model is not None:
+            allow_romaji = True
+            # A title and duration cannot establish the recording on their own.
+            candidates = [entry for entry in lyric_candidates(title, "")
+                          if abs((entry.get("duration") or 0) - duration) <= 2]
+            verify_artist = True
+            # Some catalogs omit a trailing dash-enclosed subtitle.
+            # Keep the source credits and require vocal verification.
+            subtitle = re.fullmatch(r"(.+?)\s+[-–—]\s*[^–—-]+[-–—]", title.strip())
+            if not candidates and artist and subtitle and credit_key(subtitle[1]):
+                base = subtitle[1].strip()
+                candidates = [entry for entry in lyric_candidates(base, artist)
+                              if abs((entry.get("duration") or 0) - duration) <= 2]
+                if not candidates:
+                    candidates = subtitle_candidates(title, artist, duration)
+                    # A unique, duration-checked catalog reading can supply
+                    # the native spelling even when its lyrics are missing.
+                    # Use it only for reference lookup before vocal matching.
+                    if candidates:
+                        native = candidates[0]["trackName"].strip()
+                        if (re.search(r"[ぁ-ヿ㐀-鿿々]", native)
+                                and normalized(native) != normalized(title)
+                                and (native, artist) not in reference_aliases):
+                            reference_aliases.append((native, artist))
+                if (base, artist) not in reference_aliases:
+                    reference_aliases.append((base, artist))
+    candidates.sort(key=lambda entry: abs((entry.get("duration") or 0) - duration))
+    return title, artist, candidates, verify_artist, reference_aliases, allow_romaji
+
+
+def timing_references(title, artist, duration, url, candidates, aliases, allow_romaji, provided_lines):
+    """Fetch each reference only after the previous one fails vocal matching."""
+    if provided_lines:
+        yield "provided", provided_lines, artist, ""
+
+    lines, credit, source = reference_lines(title, artist, url, candidates, duration,
+                                             allow_romaji=allow_romaji)
+    yield "UtaTen", lines, credit, source
+    for alias in aliases:
+        if allow_romaji and alias[1] == artist:
+            lines, credit, source = lyric_lines(*alias, allow_romaji=True)
+        else:
+            lines, credit, source = lyric_lines(*alias)
+        yield "UtaTen", lines, credit, source
+
+    tried = set()
+    for entry in candidates[:3]:
+        plain = entry.get("plainLyrics") or ""
+        if plain and plain not in tried:
+            tried.add(plain)
+            yield "LRCLIB", plain_lines(plain), entry.get("artistName"), ""
 
 
 def timed_lyrics(video_id, audio, duration, args, override, job):
@@ -221,45 +315,8 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
             parse_lrc(content)
             return title, artist or "", lyric, None
     else:
-        verify_artist = False
-        candidates = lyric_candidates(title, artist)
-        if (not candidates and (metadata.get("channel") or "").endswith(" - Topic")
-                and not any(k in override for k in ("artist", "title", "candidate", "utaten_url"))
-                and not (job / "source.lrc").is_file()):
-            track, singer = music_video_credits(YOUTUBE + video_id, title, topic_id=video_id)
-            if singer and (credit_key(track), credit_key(singer)) != (credit_key(title), credit_key(artist)):
-                alternate = lyric_candidates(track, singer)
-                if alternate:
-                    title, artist, candidates = track, singer, alternate
-                else:
-                    reference_aliases.append((track, singer))
-            if not candidates and model is not None:
-                allow_romaji = True
-                # A title and duration cannot establish the recording on their own.
-                candidates = [entry for entry in lyric_candidates(title, "")
-                              if abs((entry.get("duration") or 0) - duration) <= 2]
-                verify_artist = True
-                # Some catalogs omit a trailing dash-enclosed subtitle.
-                # Keep the source credits and require vocal verification.
-                subtitle = re.fullmatch(r"(.+?)\s+[-–—]\s*[^–—-]+[-–—]", title.strip())
-                if not candidates and artist and subtitle and credit_key(subtitle[1]):
-                    base = subtitle[1].strip()
-                    candidates = [entry for entry in lyric_candidates(base, artist)
-                                  if abs((entry.get("duration") or 0) - duration) <= 2]
-                    if not candidates:
-                        candidates = subtitle_candidates(title, artist, duration)
-                        # A unique, duration-checked catalog reading can supply
-                        # the native spelling even when its lyrics are missing.
-                        # Use it only for reference lookup before vocal matching.
-                        if candidates:
-                            native = candidates[0]["trackName"].strip()
-                            if (re.search(r"[ぁ-ヿ㐀-鿿々]", native)
-                                    and normalized(native) != normalized(title)
-                                    and (native, artist) not in reference_aliases):
-                                reference_aliases.append((native, artist))
-                    if (base, artist) not in reference_aliases:
-                        reference_aliases.append((base, artist))
-        candidates.sort(key=lambda entry: abs((entry.get("duration") or 0) - duration))
+        title, artist, candidates, verify_artist, reference_aliases, allow_romaji = recording_candidates(
+            video_id, metadata, duration, override, job, model)
         try:
             lyric = matched_lyrics(candidates, artist, duration, override.get("candidate"),
                                    job / "source.lrc", verify_timing, verify_artist=verify_artist)
@@ -270,43 +327,23 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
             return title, artist or "", lyric, backing
 
     if model is not None:
-        def estimate(lines, label):
-            if not lines:
-                return None
-            print(f"{video_id}: estimating {label} lyric timing from the lead vocal.", flush=True)
-            result = transcribe_lines(lines, vocals(), duration, model, job, args.nextfire)
-            if result is not None:
-                lyric = job / "transcription-draft.lrc"
-                save_json(lyric, result)
-                return lyric
-            print(f"{video_id}: transcript did not match enough of the {label} lyrics.", flush=True)
-            return None
-
-        if lines:
-            lyric = estimate(lines, "provided")
-            if lyric:
-                return title, artist or "", lyric, backing
-        lines, credited, url = reference_lines(title, artist, override.get("utaten_url", ""), candidates, duration,
-                                               allow_romaji=allow_romaji)
-        for alias in [None, *reference_aliases]:
-            if alias:
-                if allow_romaji and alias[1] == artist:
-                    lines, credited, url = lyric_lines(*alias, allow_romaji=True)
-                else:
-                    lines, credited, url = lyric_lines(*alias)
-            lyric = estimate(lines, "UtaTen")
-            if lyric:
-                print(f"{video_id}: lyric text from {url}", flush=True)
-                return title, artist or credited or "", lyric, backing
-        tried = set()
-        for entry in candidates[:3]:
-            plain = entry.get("plainLyrics") or ""
-            if plain in tried:
+        references = timing_references(
+            title, artist, duration, override.get("utaten_url", ""),
+            candidates, reference_aliases, allow_romaji, lines)
+        for label, text, credited, url in references:
+            if not text:
                 continue
-            tried.add(plain)
-            lyric = estimate(plain_lines(plain), "LRCLIB")
-            if lyric:
-                return title, artist or entry.get("artistName") or "", lyric, backing
+            print(f"{video_id}: estimating {label} lyric timing with Whisper.", flush=True)
+            result = transcribe_lines(text, vocals(), duration, model, job, args.nextfire)
+            if result is None:
+                print(f"{video_id}: transcript did not match enough of the {label} lyrics.", flush=True)
+                continue
+            lyric = job / "transcription-draft.lrc"
+            save_json(lyric, result)
+            if url:
+                print(f"{video_id}: lyric text from {url}", flush=True)
+            return title, artist or credited or "", lyric, backing
+
     if not provided:
         print(f"{video_id}: No usable Whisper timing. Trying Japanese subtitles.", flush=True)
         lyric = subtitle_lyrics(video_id, duration, title, artist or "", override, job)

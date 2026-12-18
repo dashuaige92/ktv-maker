@@ -217,3 +217,33 @@ class LocalizedSubtitleTests(unittest.TestCase):
         self.assertEqual(result[:2], ("Fune - Quiet River -", "Reed"))
         transcribe.assert_called_with(verse, job / "lead-vocal.flac", 90, "model", job, None)
         save.assert_called_once_with(job / "transcription-draft.lrc", timed)
+
+class BilingualTitleTests(unittest.TestCase):
+    @patch("batch.get_json")
+    def test_bilingual_alias_keeps_timing_variants_and_requires_verification(self, fetch):
+        title = "Sora - Silver Dawn -"
+        native = "空 - Silver Dawn -"
+        row = dict(trackName=f"{native} - {title}", artistName="Cloud", duration=90)
+        fetch.return_value = [dict(row, id=1), dict(row, id=2, trackName=f"{title} - {native}")]
+        metadata = dict(title=title, artist="Cloud", channel="Cloud - Topic")
+        with patch("batch.lyric_candidates", return_value=[]), \
+             patch("batch.music_video_credits", return_value=(title, None)), \
+             patch("pathlib.Path.is_file", return_value=False):
+            result = batch.recording_candidates("source", metadata, 90, {}, Path("fixture"), "model")
+        self.assertEqual([entry["id"] for entry in result[2]], [1, 2])
+        self.assertTrue(result[3])
+        self.assertIn((native, "Cloud"), result[4])
+        fetch.return_value.append(dict(row, trackName=f"星 - Silver Dawn - - {title}"))
+        self.assertEqual(batch.subtitle_candidates(title, "Cloud", 90), [])
+
+    @patch("batch.get_json")
+    def test_bilingual_rejects_partial_or_different_recordings(self, fetch):
+        title = "Sora - Silver Dawn -"
+        row = dict(trackName=f"空 - Silver Dawn - - {title}", artistName="Cloud", duration=90)
+        for bad in [dict(row, artistName="Rain"), dict(row, duration=93),
+                    dict(row, trackName=f"空 - Silver Dawn Live - - {title}"),
+                    dict(row, trackName=row["trackName"] + " Live"),
+                    dict(row, trackName="空 - Silver Dawn - - Other - Silver Dawn -")]:
+            with self.subTest(bad=bad):
+                fetch.return_value = [bad]
+                self.assertEqual(batch.subtitle_candidates(title, "Cloud", 90), [])
