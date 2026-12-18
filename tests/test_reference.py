@@ -24,3 +24,7 @@ class Reference(unittest.TestCase):
             batch.reference_lines("Sky","Cloud","",choices,120)
             find.assert_called_once()
             find.reset_mock()
+
+    def test_japanese_heading_retains_english_subtitle(self):
+        self.assertTrue(utaten.romanized_title_matches("そら ～Blue Sky～", "Sora - Blue Sky -"))
+        self.assertFalse(utaten.romanized_title_matches("そら ～Live～", "Sora - Blue Sky -"))

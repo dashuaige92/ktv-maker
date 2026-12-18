@@ -134,7 +134,19 @@ def same_title(heading, title):
     return bool(normalized(base)) and normalized(base) == normalized(title)
 
 
-def lyric_lines(title, artist, url=""):
+def romanized_title_matches(heading, title):
+    name = unescape(heading).strip()
+    if not (re.search(r"[ぁ-ヿ]", name) or KANJI.search(name)):
+        return False
+    key = normalized(title)
+    if not key.isascii() or not re.search("[a-z]", key):
+        return False
+    from interleaved import converter
+    reading = "".join(token["hepburn"] for token in converter().convert(name))
+    return normalized(reading) == key
+
+
+def lyric_lines(title, artist, url="", *, allow_romaji=False):
     if url:
         urls = [validated_url(url)]
     else:
@@ -142,22 +154,30 @@ def lyric_lines(title, artist, url=""):
         listing = unquote(fetch("https://search.yahoo.co.jp/search?" + urlencode({"p": query})))
         urls = list(dict.fromkeys(re.findall(r"https://utaten\.com/lyric/[a-z]{2}\d+/?", listing)))[:5]
     matches = []
+    phonetic = []
     for candidate in urls:
         page = fetch(candidate)
         heading, credit, lyric = TITLE.search(page), ARTIST.search(page), BLOCK.search(page)
         if not (heading and credit and lyric):
             continue
         credited = unescape(TAG.sub("", credit[1])).strip()
-        if not url and (not same_title(heading[1], title)
-                        or (artist and normalized(credited) != normalized(artist))):
+        if not url and artist and normalized(credited) != normalized(artist):
+            continue
+        exact = url or same_title(heading[1], title)
+        if not exact and not (allow_romaji and normalized(artist or "")
+                              and romanized_title_matches(heading[1], title)):
             continue
         body = READING.sub(lambda match: match[1], lyric[1])
         body = re.sub(r"<br\s*/?>", "\n", body, flags=re.I)
         lines = [line.strip() for line in unescape(TAG.sub("", body)).splitlines() if line.strip()]
         if lines:
+            if not exact:
+                phonetic.append((lines, credited, candidate))
+                continue
             matches.append((lines, credited, candidate))
             if artist or url:
                 break
+    matches = matches or phonetic
     return matches[0] if len(matches) == 1 else ([], artist, "")
 
 

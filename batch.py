@@ -118,8 +118,9 @@ def whisper_model(args):
     return weights.parent if weights else None
 
 
-def reference_lines(title, artist, url, candidates, duration):
-    result = lyric_lines(title, artist, url)
+def reference_lines(title, artist, url, candidates, duration, *, allow_romaji=False):
+    result = (lyric_lines(title, artist, url, allow_romaji=True) if allow_romaji
+              else lyric_lines(title, artist, url))
     if url or result[0]:
         return result
     # A localized credit can differ from the English Topic channel. Require a
@@ -164,6 +165,7 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
     lines = []
     candidates = []
     reference_aliases = []
+    allow_romaji = False
     if provided:
         lyric = Path(provided).resolve(strict=True)
         content = lyric.read_text(encoding="utf-8-sig")
@@ -185,6 +187,7 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
                 else:
                     reference_aliases.append((track, singer))
             if not candidates and model is not None:
+                allow_romaji = True
                 # A title and duration cannot establish the recording on their own.
                 candidates = [entry for entry in lyric_candidates(title, "")
                               if abs((entry.get("duration") or 0) - duration) <= 2]
@@ -234,10 +237,14 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
             lyric = estimate(plain_lines(plain), "LRCLIB")
             if lyric:
                 return title, artist or entry.get("artistName") or "", lyric, backing
-        lines, credited, url = reference_lines(title, artist, override.get("utaten_url", ""), candidates, duration)
+        lines, credited, url = reference_lines(title, artist, override.get("utaten_url", ""), candidates, duration,
+                                               allow_romaji=allow_romaji)
         for alias in [None, *reference_aliases]:
             if alias:
-                lines, credited, url = lyric_lines(*alias)
+                if allow_romaji and alias[1] == artist:
+                    lines, credited, url = lyric_lines(*alias, allow_romaji=True)
+                else:
+                    lines, credited, url = lyric_lines(*alias)
             lyric = estimate(lines, "UtaTen")
             if lyric:
                 print(f"{video_id}: lyric text from {url}", flush=True)

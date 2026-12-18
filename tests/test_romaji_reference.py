@@ -1,0 +1,33 @@
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+import utaten
+
+
+def page(title, artist="Cloud"):
+    return (f'<h2 class="newLyricTitle__main">{title}<span>'
+            f'<a href="/artist/12/"><span itemprop="name">{artist}</span>'
+            '<div class="hiragana">風を集めて<br>青い舟に乗る</div>')
+
+
+class RomanizedReferenceTests(unittest.TestCase):
+    def search(self, *pages, enabled=True):
+        urls = [f"https://utaten.com/lyric/ab{i}/" for i in range(len(pages))]
+        module = Mock()
+        module.converter.return_value.convert.side_effect = lambda name: [
+            {"hepburn": name.replace("空", "sora").replace("そら", "sora")}]
+        with patch.dict(sys.modules, interleaved=module), patch.object(
+                utaten, "fetch", side_effect=[" ".join(urls), *pages]):
+            return utaten.lyric_lines("Sora - Blue Sky -", "Cloud", allow_romaji=enabled)
+
+    def test_full_reading_and_credit_required(self):
+        good = page("空 ～Blue Sky～")
+        self.assertEqual(self.search(good)[0], ["風を集めて", "青い舟に乗る"])
+        self.assertFalse(self.search(good, enabled=False)[0])
+        self.assertFalse(self.search(page("空 Blue Sky", "Mist"), page("空 Live"))[0])
+
+    def test_ambiguous_readings_and_exact_precedence(self):
+        pages = [page("空 Blue Sky"), page("そら Blue Sky")]
+        self.assertFalse(self.search(*pages)[0])
+        self.assertTrue(self.search(*pages, page("Sora Blue Sky"))[2].endswith("ab2/"))
