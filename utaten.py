@@ -180,7 +180,19 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
         def search(term):
             query = " ".join(filter(None, (term, artist, "うたてん")))
             listing = unquote(fetch("https://search.yahoo.co.jp/search?" + urlencode({"p": query})))
-            return list(dict.fromkeys(re.findall(r"https://utaten\.com/lyric/[a-z]{2}\d+/?", listing)))[:5]
+            # Nested search redirects can encode the destination twice.
+            # Decode only encoded destinations so other listing text stays intact.
+            listing = re.sub(r"https%3a%2f%2f(?:www\.)?utaten\.com%2flyric%2f[a-z]{2}\d+(?:%2f)?", lambda m: unquote(m[0]),
+                             listing, flags=re.I)
+            links = re.finditer(
+                r"https://(?:www\.)?utaten\.com(/lyric/[a-z]{2}\d+/?)(?![\w/-])", listing)
+            pages = {}
+            for link in links:
+                path = link[1]
+                pages.setdefault(path.rstrip("/"), BASE + path)
+                if len(pages) == 5:
+                    break
+            return list(pages.values())
 
         terms = [search_title]
         if search_title != title:

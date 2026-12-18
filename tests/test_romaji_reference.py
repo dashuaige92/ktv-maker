@@ -187,3 +187,19 @@ class RomanizedReferenceTests(unittest.TestCase):
             self.assertFalse(self.search(page(heading, "Mist"))[0])
             self.assertFalse(self.search(good, good)[0])
             self.assertFalse(self.search(good, enabled=False)[0])
+
+    def test_nested_redirects_share_budget_and_keep_identity_checks(self):
+        from urllib.parse import quote
+        urls = [f"https://utaten.com/lyric/zz{i}/" for i in range(6)]
+        def redirect(url):
+            return "https://search.example/?target=" + quote(quote(url, safe=""), safe="")
+
+        listing = " ".join([urls[0], urls[0].rstrip("/"), redirect(
+            urls[1].replace("//utaten", "//www.utaten")), *map(redirect, urls[2:])])
+        title = "Reed - Silver Bay -"
+        responses = [listing, page(title, "Mist"), page(title + " Live"),
+                     page("Silver Bay"), page("Rain"), page(title)]
+        with patch.object(utaten, "fetch", side_effect=responses) as fetch:
+            result = utaten.lyric_lines(title, "Cloud", allow_romaji=True)
+        self.assertEqual(result[2], urls[4])
+        self.assertEqual([call.args[0] for call in fetch.call_args_list[1:]], urls[:5])
