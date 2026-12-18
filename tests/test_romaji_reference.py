@@ -12,6 +12,18 @@ def page(title, artist="Cloud"):
 
 
 class RomanizedReferenceTests(unittest.TestCase):
+    def test_heading_attributes_keep_complete_recording_identity(self):
+        def styled(extra="", artist="Cloud", token="newLyricTitle__main"):
+            return page("空 ～Blue Sky～" + extra + "<span>歌詞</span></h2>", artist).replace(
+                '<h2 class="newLyricTitle__main">',
+                f"<h2 id='song' class='compact {token}' lang='ja'>")
+
+        self.assertTrue(self.search(styled())[0])
+        self.assertFalse(self.search(styled("<span>Live</span>"))[0])
+        self.assertFalse(self.search(styled(artist="Mist"))[0])
+        self.assertFalse(self.search(styled(token="newLyricTitle__mainAlt"))[0])
+        self.assertFalse(self.search(styled(), styled())[0])
+
     def search(self, *pages, enabled=True):
         urls = [f"https://utaten.com/lyric/ab{i}/" for i in range(len(pages))]
         module = Mock()

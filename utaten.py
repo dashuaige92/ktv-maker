@@ -154,11 +154,17 @@ def romanized_title_matches(heading, title):
 
 def title_text(page):
     # A styled subtitle or version can precede the final lyrics label.
-    heading = re.search(r'<h2 class="newLyricTitle__main">(.*?)</h2>', page, re.S)
+    # Match the class token independently of attribute order and styling.
+    heading = None
+    for candidate in re.finditer(r"<h2\b([^>]*)>(.*?)</h2\s*>", page, re.S | re.I):
+        classes = re.search(r"""\sclass\s*=\s*(["'])(.*?)\1""", candidate[1], re.S | re.I)
+        if classes and "newLyricTitle__main" in classes[2].split():
+            heading = candidate
+            break
     if not heading:
         match = TITLE.search(page)
         return match[1] if match else ""
-    body = re.sub(r"<span\b[^>]*>\s*歌詞\s*</span>\s*$", "", heading[1])
+    body = re.sub(r"<span\b[^>]*>\s*歌詞\s*</span>\s*$", "", heading[2])
     if re.search(r'<(?!/?span\b)|class="(?:ruby|rt|rb)"', body):
         return ""
     return TAG.sub("", body).strip()
