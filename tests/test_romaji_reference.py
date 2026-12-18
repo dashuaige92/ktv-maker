@@ -12,6 +12,17 @@ def page(title, artist="Cloud"):
 
 
 class RomanizedReferenceTests(unittest.TestCase):
+    def test_styled_artist_still_requires_matching_credit_and_version(self):
+        def styled(artist="Cloud", version=""):
+            return page("空 ～Blue Sky～" + version, artist).replace(
+                '<a href="/artist/12/"><span itemprop="name">',
+                "<a href='/artist/12'><span class='artist' itemprop = 'name' lang='ja'>")
+
+        self.assertTrue(self.search(styled())[0])
+        self.assertFalse(self.search(styled("Mist"))[0])
+        self.assertFalse(self.search(styled(version=" Live"))[0])
+        self.assertFalse(self.search(styled().replace("itemprop", "data-itemprop"))[0])
+
     def test_heading_attributes_keep_complete_recording_identity(self):
         def styled(extra="", artist="Cloud", token="newLyricTitle__main"):
             return page("空 ～Blue Sky～" + extra + "<span>歌詞</span></h2>", artist).replace(

@@ -27,7 +27,13 @@ BLOCK = re.compile(r'<div\s+class="hiragana"[^>]*>(.*?)</div>', re.S)
 KANJI = re.compile(r"[㐀-䶿一-鿿々〆〇豈-﫿𠀀-𮯯]")
 TIMED_MARKUP = re.compile(f"{INLINE.pattern}|{RUBY.pattern}")
 TITLE = re.compile(r'<h2 class="newLyricTitle__main">\s*([^<]*)(?=<span(?! class="ruby")|</h2>)', re.S)
-ARTIST = re.compile(r'/artist/\d+/"[^>]*>\s*<span itemprop="name">(.*?)</span>', re.S)
+# Match the artist link and its name independently of presentation attributes.
+ARTIST = re.compile(
+    r"""<a\b[^>]*?\shref\s*=\s*(?:"(?:https://(?:www\.)?utaten\.com)?/artist/\d+/?"|"""
+    r"""'(?:https://(?:www\.)?utaten\.com)?/artist/\d+/?')[^>]*>\s*"""
+    r"""<span\b[^>]*?\sitemprop\s*=\s*(?:"name"|'name')[^>]*>(.*?)</span>""",
+    re.S | re.I,
+)
 
 
 def normalized(text):
