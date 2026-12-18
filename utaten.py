@@ -213,7 +213,15 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
                 continue
             # Prefer the publisher's contextual reading over a dictionary
             # guess for ambiguous kanji.
-            reading = TITLE.search(READING.sub(r"\2", page))
+            # Keep Latin subtitle spelling even when it has a kana gloss.
+            # Use contextual readings for Japanese text in the same heading.
+            def title_reading(match):
+                base = unescape(match[1])
+                if re.search(r"[ぁ-ヿ]", base) or KANJI.search(base):
+                    return match[2]
+                return match[1]
+
+            reading = TITLE.search(READING.sub(title_reading, page))
             if not reading or not romanized_title_matches(reading[1], title):
                 continue
         body = READING.sub(lambda match: match[1], lyric[1])

@@ -59,6 +59,17 @@ class RomanizedReferenceTests(unittest.TestCase):
         self.assertFalse(self.search(page(ruby + " Blue Sky", "Mist"))[0])
         self.assertFalse(self.search(good, page("空 Blue Sky"))[0])
 
+    def test_kana_gloss_on_english_subtitle_preserves_spelling(self):
+        def ruby(text, gloss):
+            return (f'<span class="ruby"><span class="rb">{text}</span>'
+                    f'<span class="rt">{gloss}</span></span>')
+
+        heading = ruby("天", "そら") + " ～" + ruby("Blue Sky", "ブルースカイ") + "～"
+        self.assertEqual(self.search(page(heading))[0], ["風を集めて", "青い舟に乗る"])
+        self.assertFalse(self.search(page(heading + " Live"))[0])
+        self.assertFalse(self.search(page(heading.replace("Blue", "Grey")))[0])
+        self.assertFalse(self.search(page(heading, "Mist"))[0])
+
     def test_heading_without_trailing_label(self):
         good = page("空 Blue Sky").replace("Sky<span>", "Sky</h2>")
         self.assertTrue(self.search(good)[0])
