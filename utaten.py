@@ -14,8 +14,8 @@ BASE = "https://utaten.com"
 PAGE = re.compile(r"/lyric/[a-z]{2}\d+/?$")
 TAG = re.compile(r"<[^>]+>")
 READING = re.compile(
-    r'<span class="ruby"><span class="rb">(.*?)</span>'
-    r'<span class="rt"[^>]*>(.*?)</span></span>', re.S,
+    r'<span class="ruby">\s*<span class="rb">(.*?)</span>\s*'
+    r'<span class="rt"[^>]*>(.*?)</span>\s*</span>', re.S,
 )
 BLOCK = re.compile(r'<div\s+class="hiragana"[^>]*>(.*?)</div>', re.S)
 KANJI = re.compile(r"[㐀-䶿一-鿿々〆〇豈-﫿𠀀-𮯯]")

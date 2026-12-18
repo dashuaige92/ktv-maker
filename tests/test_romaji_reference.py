@@ -133,3 +133,13 @@ class RomanizedReferenceTests(unittest.TestCase):
             self.assertEqual(result[2], expected)
             pages = [c.args[0] for c in fetch.call_args_list if "?" not in c.args[0]]
             self.assertEqual(pages, urls[:5])
+
+    def test_indented_ruby_preserves_title_version_and_lyric_text(self):
+        ruby = ('<span class="ruby">\n  <span class="rb">天</span>\n'
+                '  <span class="rt">そら</span>\n</span>')
+        heading = ruby + " ～Blue Sky～"
+        good = page(heading).replace("風", ruby)
+        self.assertEqual(self.search(good)[0], ["天を集めて", "青い舟に乗る"])
+        self.assertFalse(self.search(page(heading + " Live"))[0])
+        self.assertFalse(self.search(page(heading, "Mist"))[0])
+        self.assertFalse(self.search(good, enabled=False)[0])
