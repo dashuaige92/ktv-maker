@@ -148,3 +148,26 @@ class TopicTests(unittest.TestCase):
         fetch.assert_called_with("https://lrclib.net/api/search", artist_name="Reed")
         self.assertEqual(batch.subtitle_candidates(title, "Reed", 90), [])
         self.assertEqual(batch.subtitle_candidates(title, "Reed", 90), [])
+
+
+class LocalizedSubtitleTests(unittest.TestCase):
+    @patch("batch.get_json")
+    def test_localized_title_with_different_separators(self, fetch):
+        title = "星舟 - Quiet Sky -"
+        good = dict(trackName="星舟 ～Quiet Sky～", artistName="Reed", duration=91,
+                    plainLyrics="夜の港に風が吹く")
+        fetch.return_value = [dict(good, trackName="別曲 Quiet Sky"),
+                              dict(good, trackName="星舟 Quiet Sky Live"),
+                              dict(good, artistName="Other"), dict(good, duration=93), good]
+        self.assertEqual(batch.subtitle_candidates(title, "Reed", 90), [good])
+        fetch.assert_called_once_with("https://lrclib.net/api/search",
+                                      artist_name="Reed", track_name="Quiet Sky")
+        fetch.return_value.append(dict(good, trackName="星舟 (Quiet Sky)"))
+        self.assertEqual(batch.subtitle_candidates(title, "Reed", 90), [])
+
+    @patch("batch.get_json")
+    def test_localized_artist_listing_prefers_full_title(self, fetch):
+        base = dict(trackName="星舟", artistName="Reed", duration=90)
+        full = dict(base, trackName="星舟【Quiet Sky】")
+        fetch.side_effect = [[], [base, full]]
+        self.assertEqual(batch.subtitle_candidates("星舟 - Quiet Sky -", "Reed", 90), [full])

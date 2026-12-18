@@ -19,7 +19,7 @@ from lookup import music_video_credits, credit_key, get_json, lookup_song, lyric
 from lyric_timing import plain_lines, retime_lyrics, transcribe_lines
 from subtitle_lyrics import caption_lrc
 from upload import DEFAULT_VISIBILITY, VISIBILITIES, save_json
-from utaten import lyric_lines, romanized_title_matches
+from utaten import lyric_lines, normalized, romanized_title_matches
 
 
 ROOT = Path(__file__).resolve().parent
@@ -136,8 +136,8 @@ def reference_lines(title, artist, url, candidates, duration, *, allow_romaji=Fa
 
 
 def subtitle_candidates(title, artist, duration):
-    """Search a shared English subtitle but verify the complete Japanese title."""
-    match = re.fullmatch(r"[A-Za-z][A-Za-z '’]*\s+[-–—]\s*"
+    """Search a shared English subtitle but verify the complete title or reading."""
+    match = re.fullmatch(r"(?:[A-Za-z][A-Za-z '’]*|[ぁ-ヿ㐀-鿿々]+)\s+[-–—]\s*"
                          r"([A-Za-z0-9]+(?:\s+[A-Za-z0-9]+)+)\s*[-–—]", title.strip())
     if not match or not credit_key(artist):
         return []
@@ -157,6 +157,11 @@ def catalog_readings(title, artist, duration, *, fallback_title=None, **filters)
         return []
     if not isinstance(records, list):
         return []
+    def title_matches(name, expected):
+        if re.search(r"[ぁ-ヿ㐀-鿿々]", expected):
+            return normalized(name) == normalized(expected)
+        return romanized_title_matches(name, expected)
+
     matches = []
     fallback = []
     for entry in records[:20]:
@@ -166,9 +171,9 @@ def catalog_readings(title, artist, duration, *, fallback_title=None, **filters)
         if (isinstance(name, str) and isinstance(singer, str)
                 and credit_key(singer) == credit_key(artist)
                 and isinstance(seconds, (int, float)) and abs(seconds - duration) <= 2):
-            if romanized_title_matches(name, title):
+            if title_matches(name, title):
                 matches.append(entry)
-            elif fallback_title and romanized_title_matches(name, fallback_title):
+            elif fallback_title and title_matches(name, fallback_title):
                 fallback.append(entry)
     return matches or fallback
 
