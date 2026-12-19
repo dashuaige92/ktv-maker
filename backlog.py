@@ -18,6 +18,7 @@ def open_db(root, channel):
     db.executescript("""
         CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
         CREATE TABLE IF NOT EXISTS quota (day TEXT PRIMARY KEY, used INTEGER);
+        CREATE TABLE IF NOT EXISTS comment_threads (parent TEXT PRIMARY KEY, video TEXT);
         CREATE TABLE IF NOT EXISTS requests (
             id INTEGER PRIMARY KEY, comment TEXT, parent TEXT, author TEXT, source TEXT,
             playlist INTEGER, phase TEXT DEFAULT 'collect', token TEXT DEFAULT '',

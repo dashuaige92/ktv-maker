@@ -70,7 +70,9 @@ function failureHistory(s){
     (r.verified_at?' '+esc(clock(r.verified_at)):'')+commit+'</li>';
   }).join('');
   return '<li><p><b>Attempt #'+esc(a.attempt)+'</b> · '+(a.failed_at?esc(clock(a.failed_at)):'Failure time unavailable')+
-    (a.reason?' · '+esc(a.reason):'')+'</p>'+(repairs?'<ul>'+repairs+'</ul>':'<p class=muted>No repair record available.</p>')+
+    (a.reason?' · '+esc(a.reason):'')+'</p>'+
+    (a.diagnostics||[]).map(note=>'<div>'+esc(note)+'</div>').join('')+
+    (repairs?'<ul>'+repairs+'</ul>':'<p class=muted>No repair record available.</p>')+
     (a.retry_attempt?'<p>Automatic retry · attempt #'+esc(a.retry_attempt)+'</p>':'')+'</li>';
  }).join('')+'</ol>';
 }
@@ -95,9 +97,14 @@ function show(){
  const dates=songDates(s);
  const r=s.runs.at(-1),end=r?.end||(s.status==='Processing'?d.at:undefined),id='v'+s.id;
  const link=/^https:\/\/(www\.youtube\.com\/watch\?v=|youtu\.be\/)[\w-]{11}$/.test(s.url)?' · <a href="'+esc(s.url)+'">KTV upload ↗</a>':'';
- return '<details id="'+id+'" '+(open.has(id)?'open':'')+'><summary class=list><div><strong>'+esc(s.title)+'</strong><small>'+s.id+(s.retry?' · retry':'')+(s.flagged?' · flagged':'')+(dates.length?' · '+esc(dates.at(-1)):'')+'</small></div><div><span class="tag '+s.status+'">'+label(s.status)+'</span></div><div>'+esc(s.status==='YouTube'?'YouTube processing':s.status==='Queued'?'Waiting':r?.stages.at(-1)[0]||'—')+'</div><div>'+dur(end-r?.start)+'</div></summary><div class=info><a href="https://youtu.be/'+s.id+'">Source ↗</a>'+link+' · <a href="https://github.com/dashuaige92/ktv-maker-ops/issues?q='+s.id+'">Incident history ↗</a>'+
+ const comments=(s.comments||[]).map((url,i)=>' · <a href="'+esc(url)+'">Comment'+(s.comments.length>1?' '+(i+1):'')+' ↗</a>').join('');
+ return '<details id="'+id+'" '+(open.has(id)?'open':'')+'><summary class=list><div><strong>'+esc(s.title)+'</strong><small>'+s.id+(s.retry?' · retry':'')+(s.flagged?' · flagged':'')+(dates.length?' · '+esc(dates.at(-1)):'')+'</small></div><div><span class="tag '+s.status+'">'+label(s.status)+'</span></div><div>'+esc(s.status==='YouTube'?'YouTube processing':s.status==='Queued'?'Waiting':r?.stages.at(-1)[0]||'—')+'</div><div>'+dur(end-r?.start)+'</div></summary><div class=info><a href="https://youtu.be/'+s.id+'">Source ↗</a>'+comments+link+' · <a href="https://github.com/dashuaige92/ktv-maker-ops/issues?q='+s.id+'">Incident history ↗</a>'+
  (dates.length?'<p>'+esc(dates.join(' · '))+' (local time)</p>':'')+
  (s.reason&&(!s.failures?.length||s.status!=='Failed')?'<p><b>Issue</b> · '+esc(s.reason)+'</p>':'')+
+ (s.status==='YouTube'?'<p>Upload received. Waiting for the worker to verify YouTube processing and finish follow-up tasks. Checks share the song queue.</p>':'')+
+ (s.status==='Deferred'?'<p>Processing interrupted. '+esc(r?.detail||'')+' The song stays queued.</p>':'')+
+ (['Deferred','YouTube'].includes(s.status)&&s.retry_at?'<p>'+(s.retry_at>d.at?'Next eligible check · '+esc(clock(s.retry_at)):'Eligible for another check · waiting for a worker turn')+'</p>':'')+
+ (['Failed','Deferred'].includes(s.status)&&d.debugger.resume_at>d.at?'<p>Weekly debugger limit reached · next slot '+esc(clock(d.debugger.resume_at))+'</p>':'')+
  failureHistory(s)+
  (s.fix?'<p><b>Latest repair summary</b> · '+esc(s.fix)+'</p>':'')+
  [...s.runs].reverse().map((a,i)=>'<p><b>'+clock(a.start)+'</b> · '+esc(a.outcome||(!i&&s.status==='Processing'?'Running':'End unavailable'))+' '+esc(a.detail)+'</p><div class=segments>'+a.stages.map(([k,t],j)=>'<div><small>'+esc(k)+'</small><b>'+dur((a.stages[j+1]?.[1]||a.end||(!i?end:undefined))-t)+'</b></div>').join('')+'</div>').join('')+(r?'':'<p>No recorded stage times.</p>')+'</div></details>'}).join('')||'<p style="padding:24px">No songs match this view.</p>';

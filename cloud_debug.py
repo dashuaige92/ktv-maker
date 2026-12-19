@@ -43,6 +43,7 @@ def isolated(repo, prompt, check=False):
 
 def status(label, state):
     save_json(ROOT / "debug-status.json", json.dumps(dict(status=label, at=time.time(),
+              resume_at=state.get("resume_at"),
               runs=len(state.get("starts", [])), usage=state.get("usage", {}))))
 
 
@@ -60,6 +61,9 @@ def main():
         return status("Off · subscription not configured", state)
     if type(config.get("weekly_runs")) is not int or not 1 <= config["weekly_runs"] <= 100:
         return status("Set weekly run limit", state)
+    state.pop("resume_at", None)
+    if len(state["starts"]) >= config["weekly_runs"]:
+        state["resume_at"] = sorted(state["starts"])[-config["weekly_runs"]] + 604800
     data = read(ROOT / "dashboard.json")
     if time.time()-data.get("at", 0)>90:
         return status("Awaiting fresh data", state)
@@ -69,18 +73,25 @@ def main():
         return status(str(exc), state)
     selected = pending(data, state)
     if not selected:
-        return status("Ready", state)
+        return status("Weekly run limit" if state.get("resume_at") else "Ready", state)
     batch = hashlib.sha256(json.dumps(selected, sort_keys=True).encode()).hexdigest()[:16]
     rounds = state.setdefault("rounds", {})
     previous = rounds.get(batch, {})
     round_number = previous.get("number", 0)
     workspace = f"{batch}-{round_number}" if round_number else batch
+    # A saved proposal can finish verification without another model call.
+    folder = ROOT / ("repair-" + workspace)
+    if len(state["starts"]) >= config["weekly_runs"] and not any(
+            (folder / name).is_file() for name in ("proposal.txt", "verified.json")):
+        return status("Weekly run limit", state)
 
     def propose(repo, prompt, receipt):
         if len(state["starts"]) >= config["weekly_runs"]:
             raise QuotaPaused("Weekly run limit")
         with guard(ROOT / "week.json", CODEX):
             state["starts"].append(time.time())
+            if len(state["starts"]) == config["weekly_runs"]:
+                state["resume_at"] = min(state["starts"]) + 604800
             save_json(STATE, json.dumps(state))
             status("Investigating", state)
             if previous:
@@ -116,7 +127,7 @@ def main():
     else:
         rounds[batch] = dict(number=round_number + 1, outcome=result[:500])
     save_json(STATE, json.dumps(state))
-    status("Ready", state)
+    status("Weekly run limit" if state.get("resume_at") else "Ready", state)
 
 
 if __name__ == "__main__":

@@ -29,6 +29,19 @@ def read(path):
         return {}
 
 
+LYRIC_NOTES = {
+    "timed-miss": "LRCLIB — no usable timed LRC matched the recording.",
+    "no-timing": "LRCLIB — no synced lyrics among matching candidates.",
+    "invalid-timing": "LRCLIB — candidate timestamps could not be parsed.",
+    "unverified-timing": "LRCLIB — candidate timing could not be verified against the vocals.",
+    "missing-UtaTen": "UtaTen — no usable lyric text found.",
+    "missing-LRCLIB": "LRCLIB — no usable plain lyrics found.",
+    "no-model": "Whisper — no local model available.",
+    "no-subtitles": "YouTube — no Japanese VTT subtitle track available.",
+    "rejected-subtitles": "Japanese subtitles — failed lyric verification.",
+}
+
+
 def observe(log, t, pid, msg):
     runs = log.setdefault("runs", {})
     started = re.fullmatch(f"({ID}): checking audio and lyrics", msg)
@@ -41,6 +54,22 @@ def observe(log, t, pid, msg):
         return
     video = log["current"][1]
     run = runs[video][-1]
+    def note(text):
+        notes = run.setdefault("diagnostics", [])
+        if text and text not in notes:
+            notes.append(text)
+
+    if msg.startswith(f"KTV_LYRICS {video} "):
+        note(LYRIC_NOTES.get(msg.split(" ", 2)[2]))
+    elif msg.startswith(f"{video}: No usable timed LRC") and not run.get("diagnostics"):
+        note(LYRIC_NOTES["timed-miss"])
+    elif msg.startswith(f"{video}: transcript did not match enough"):
+        for source in ("UtaTen", "LRCLIB", "provided"):
+            if f"the {source} lyrics" in msg:
+                note(f"Whisper — too little of the {source} text matched the vocals.")
+    elif msg.startswith(f"{video}: No usable Whisper timing"):
+        if not any("Whisper" in s for s in run.get("diagnostics", [])):
+            note("Whisper — no usable timing obtained.")
     name, _, step = msg.rpartition(": ")
     if msg.startswith("KTV_TITLE " + video + " "):
         run["title"] = msg.split(" ", 2)[2][:180]
@@ -70,11 +99,23 @@ def observe(log, t, pid, msg):
                           else "Uploaded")
         if "OCR did not find enough stable captions" in msg:
             run["detail"] = "OCR found too few stable captions after lyric lookup failed."
+        elif "No usable timing from timed LRC" in msg:
+            if not any("subtitle" in s for s in run.get("diagnostics", [])):
+                note("Japanese subtitles — no verified timing obtained.")
+            run["detail"] = "Lyrics — timing fallback exhausted."
+        elif run["outcome"] == "Deferred":
+            code = re.search(r"LALAL\.AI [\w/]+ returned HTTP (\d{3})", msg)
+            if code:
+                run["detail"] = f"Stem separation — LALAL.AI returned HTTP {code[1]}."
+            elif "uploadLimitExceeded" in msg:
+                run["detail"] = "Upload — YouTube channel upload limit reached."
+            elif "quotaExceeded" in msg or "dailyLimitExceeded" in msg:
+                run["detail"] = "YouTube API quota exhausted."
         log.pop("current")
 
 
 def journal():
-    path = ROOT / "stage-history-v2.json"
+    path = ROOT / "stage-history-v3.json"
     log = read(path)
     args = ["journalctl", "--user", "-u", "ktv-worker.service", "-o", "json", "--no-pager",
             "--output-fields=MESSAGE,_PID"]
@@ -87,7 +128,14 @@ def journal():
         if isinstance(e.get("MESSAGE"), str):
             observe(log, t, e.get("_PID"), e["MESSAGE"])
         log.update(cursor=e["__CURSOR"], last=t)
-    if data:
+    if not path.exists():
+        # Replay retained journal events once, keeping runs older than journal retention.
+        for video, old in read(ROOT / "stage-history-v2.json").get("runs", {}).items():
+            runs = log.setdefault("runs", {}).setdefault(video, [])
+            starts = {run["start"] for run in runs}
+            runs.extend(run for run in old if run["start"] not in starts)
+            runs.sort(key=lambda run: run["start"])
+    if data or not path.exists():
         save_json(path, json.dumps(log))
     return log
 
@@ -128,7 +176,8 @@ def repair_history():
             deployed = verified.stat().st_mtime if release else None
         except OSError:
             continue
-        outcome = "Outcome unavailable"
+        outcome = ("Proposal saved · no verified release recorded" if (folder / "proposal.txt").exists()
+                   else "Prepared only · no proposal recorded")
         if release:
             outcome = "Release verified"
         elif state.get("number") == number + 1:
@@ -154,7 +203,7 @@ def snapshot():
     with closing(sqlite3.connect((JOBS / f"backlog-{channel}.sqlite3").resolve().as_uri()+"?mode=ro",
                                  uri=True)) as db:
         db.row_factory = sqlite3.Row
-        rows = list(db.execute("""SELECT t.*, r.retry, (
+        rows = list(db.execute("""SELECT t.*, r.retry, r.parent, r.comment, (
                                    SELECT parent.id FROM tracks parent
                                    WHERE parent.id=CAST(substr(r.comment, 8) AS INTEGER)
                                      AND r.comment='repair:' || parent.id AND parent.video=t.video
@@ -166,7 +215,12 @@ def snapshot():
         remaining = meter.remaining()
         usage = meter.breakdown()
         pause = db.execute("SELECT value FROM settings WHERE key='channel_pause'").fetchone()
+        waits = {key[5:]: int(value) for key, value in db.execute(
+            "SELECT key,value FROM settings WHERE key LIKE 'wait:%'")}
         collecting = db.execute("SELECT count(*) FROM requests WHERE phase='collect'").fetchone()[0]
+        hosts = {}
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name='comment_threads'").fetchone():
+            hosts = dict(db.execute("SELECT parent,video FROM comment_threads"))
         times = {}
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='track_times'").fetchone():
             times = {t["track"]: t for t in db.execute("SELECT * FROM track_times")}
@@ -176,6 +230,7 @@ def snapshot():
         if state.get("video_id") and state.get("uploaded_at"):
             uploaded[state["video_id"]] = state["uploaded_at"]
     songs = {}
+    comments = {}
     repairs = repair_history()
     retries = {row["repair_parent"]: row["id"] for row in rows if row["repair_parent"]}
     live = subprocess.check_output(["systemctl", "--user", "show", "ktv-worker.service",
@@ -184,15 +239,28 @@ def snapshot():
         v = row["video"]
         if not re.fullmatch(ID, v):
             continue
+        links = comments.setdefault(v, [])
+        host = hosts.get(row["parent"])
+        if host and re.fullmatch(ID, host) and re.fullmatch(r"[A-Za-z0-9_.-]+", row["comment"] or ""):
+            url = f"https://www.youtube.com/watch?v={host}&lc={row['comment']}"
+            if url not in links:
+                links.append(url)
         stamp = times.get(row["id"], {})
+        runs = history.get("runs", {}).get(v, [])
         failure = dict(attempt=row["id"], reason=row["reason"], failed_at=stamp["finished"] if stamp else None,
                        retry_attempt=retries.get(row["id"]), repairs=repairs.get((v, row["id"]), []))
+        if row["result"] == "failed" and failure["failed_at"]:
+            match = next((r for r in reversed(runs) if r.get("outcome") == "Failed"
+                          and int(r["end"]) in (failure["failed_at"], failure["failed_at"] + 1)
+                          and r["start"] >= (stamp["queued"] or 0)), None)
+            if match:
+                failure["reason"] = match.get("detail") or f'{match["stages"][-1][0]} — {row["reason"]}'
+                failure["diagnostics"] = match.get("diagnostics", [])
         if v in songs:
             if row["result"] == "failed":
                 songs[v]["past"].append(row["reason"])
                 songs[v]["failures"].append(failure)
             continue
-        runs = history.get("runs", {}).get(v, [])
         run = runs[-1] if runs else {}
         receipt = read(JOBS / v / f"upload-{channel}.json")
         status = {"completed":"Completed", "failed":"Failed", "too_long":"Rejected"}.get(row["result"], "Queued")
@@ -216,7 +284,7 @@ def snapshot():
                         id=v, title=receipt.get("title") or run.get("title") or titles.get(v) or v,
                         status=status, retry=bool(row["retry"]), automatic_retry=bool(row["repair_parent"]),
                         reason=row["reason"], past=[], failures=[failure] if row["result"] == "failed" else [],
-                        url=url, flagged=bool(row["flagged"]),
+                        comments=links, retry_at=waits.get(v), url=url, flagged=bool(row["flagged"]),
                         runs=runs, fix=fixes.get(v), listed=v in failed, attempt=row["id"])
     for v in failed - songs.keys():
         if re.fullmatch(ID, v):

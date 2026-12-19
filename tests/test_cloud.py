@@ -49,7 +49,7 @@ class Budget(unittest.TestCase):
                                 repair=simulate):
                 cloud_debug.main()
                 cloud_debug.main()
-            self.assertEqual(workspaces[1], workspaces[0] + "-1")
+            self.assertEqual(len(workspaces), 1)
             isolate.assert_called_once()
             self.assertEqual(status.call_args.args[0], "Weekly run limit")
             self.assertFalse(json.loads((root / "state").read_text()).get("done"))

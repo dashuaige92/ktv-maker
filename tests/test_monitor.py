@@ -13,6 +13,26 @@ from monitor import observe
 
 
 class MonitorTests(unittest.TestCase):
+    def test_lyric_fallback_and_deferred_details(self):
+        log = {}
+        video = "abcdefghijk"
+        for t, msg in enumerate([
+                f"{video}: checking audio and lyrics",
+                f"{video}: No usable timed LRC matched the recording.",
+                f"KTV_LYRICS {video} missing-UtaTen",
+                f"{video}: transcript did not match enough of the LRCLIB lyrics.",
+                f"KTV_LYRICS {video} rejected-subtitles",
+                f"Moved {video} to Failed: No usable timing from timed LRC, published lyrics",
+                f"{video}: checking audio and lyrics",
+                f"Queue track {video} remains pending. Ending this run: Split failed: "
+                "LALAL.AI split/stem_separator/ returned HTTP 400 private-data"]):
+            observe(log, t, "7", msg)
+        failed, deferred = log["runs"][video]
+        self.assertEqual(len(failed["diagnostics"]), 4)
+        self.assertIn("verification", failed["diagnostics"][-1])
+        self.assertIn("HTTP 400", deferred["detail"])
+        self.assertNotIn("private-data", json.dumps(log))
+
     def test_each_failed_automatic_retry_reaches_supervisor_once(self):
         video = "abcdefghijk"
         channel = "test"
@@ -25,7 +45,8 @@ class MonitorTests(unittest.TestCase):
             ), patch.object(monitor, "journal", return_value={}), patch.object(
                 monitor.subprocess, "check_output", return_value="0"
             ):
-                backlog.submit(db, "comment", "", "author", video)
+                backlog.submit(db, "top.reply", "top", "author", video)
+                db.execute("INSERT INTO comment_threads VALUES ('top','channelSong')")
                 request = db.execute("SELECT * FROM requests").fetchone()
                 backlog.page(db, request, [video])
                 db.execute("UPDATE tracks SET result='failed'")
@@ -43,6 +64,8 @@ class MonitorTests(unittest.TestCase):
                     db.execute("UPDATE tracks SET result='failed' WHERE result IS NULL")
                     db.commit()
                     data = monitor.snapshot()
+                    self.assertEqual(data["songs"][0]["comments"],
+                                     ["https://www.youtube.com/watch?v=channelSong&lc=top.reply"])
                     attempt = data["songs"][0]["attempt"]
                     self.assertTrue(data["songs"][0]["automatic_retry"])
                     latest, *earlier = data["songs"][0]["failures"]

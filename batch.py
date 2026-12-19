@@ -321,6 +321,7 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
             lyric = matched_lyrics(candidates, artist, duration, override.get("candidate"),
                                    job / "source.lrc", verify_timing, verify_artist=verify_artist)
         except LyricsNeeded as error:
+            print(f"KTV_LYRICS {video_id} {getattr(error, 'diagnostic', 'timed-miss')}", flush=True)
             print(f"{video_id}: {error}. Checking published lyrics for Whisper timing.", flush=True)
             lyric = None
         if lyric is not None:
@@ -330,9 +331,11 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
         references = timing_references(
             title, artist, duration, override.get("utaten_url", ""),
             candidates, reference_aliases, allow_romaji, lines)
+        available = set()
         for label, text, credited, url in references:
             if not text:
                 continue
+            available.add(label)
             print(f"{video_id}: estimating {label} lyric timing with Whisper.", flush=True)
             result = transcribe_lines(text, vocals(), duration, model, job, args.nextfire)
             if result is None:
@@ -343,6 +346,12 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
             if url:
                 print(f"{video_id}: lyric text from {url}", flush=True)
             return title, artist or credited or "", lyric, backing
+        if not provided:
+            for provider in ("UtaTen", "LRCLIB"):
+                if provider not in available:
+                    print(f"KTV_LYRICS {video_id} missing-{provider}", flush=True)
+    else:
+        print(f"KTV_LYRICS {video_id} no-model", flush=True)
 
     if not provided:
         print(f"{video_id}: No usable Whisper timing. Trying Japanese subtitles.", flush=True)
@@ -368,6 +377,7 @@ def matched_lyrics(candidates, artist, duration, candidate, lyric, verify_timing
                 raise
             candidates = []
     timed = [entry for entry in candidates if entry.get("syncedLyrics")]
+    diagnostic = "invalid-timing" if timed else "no-timing"
     checked = set()
     for entry in timed[:3]:
         synced = entry.get("syncedLyrics")
@@ -383,12 +393,15 @@ def matched_lyrics(candidates, artist, duration, candidate, lyric, verify_timing
         if verify_artist or abs((entry.get("duration") or 0) - duration) > 2 or not (artist or unique_artist or candidate):
             synced, detail = verify_timing(synced)
             if not synced:
+                diagnostic = "unverified-timing"
                 continue
             print(f"LRCLIB candidate {entry['id']}: {detail}", flush=True)
         save_json(lyric, synced)
         print(f"Using LRCLIB candidate {entry['id']}", flush=True)
         return lyric
-    raise LyricsNeeded("No usable timed LRC matched the recording")
+    error = LyricsNeeded("No usable timed LRC matched the recording")
+    error.diagnostic = diagnostic
+    raise error
 
 
 def subtitle_lyrics(video_id, duration, title, artist, override, job):
@@ -402,6 +415,7 @@ def subtitle_lyrics(video_id, duration, title, artist, override, job):
         language = next((code for code in ("ja", "ja-JP")
                          if any(track.get("ext") == "vtt" for track in tracks.get(code, []))), None)
         if not language:
+            print(f"KTV_LYRICS {video_id} no-subtitles", flush=True)
             return None
         run(*yt_dlp_args(), "--no-playlist", "--skip-download",
             "--socket-timeout", "20", "--write-subs", "--sub-langs", language, "--sub-format", "vtt",
@@ -415,6 +429,7 @@ def subtitle_lyrics(video_id, duration, title, artist, override, job):
                          utaten_url=override.get("utaten_url", ""),
                          ranges=override.get("subtitle_ranges"))
     if result is None:
+        print(f"KTV_LYRICS {video_id} rejected-subtitles", flush=True)
         return None
     lyric = job / "subtitle-draft.lrc"
     save_json(lyric, result)

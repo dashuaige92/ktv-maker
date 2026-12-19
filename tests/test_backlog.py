@@ -101,6 +101,18 @@ class BacklogTests(unittest.TestCase):
             handle.start()
             self.addCleanup(handle.stop)
 
+    def test_scan_recovers_old_thread_without_resubmitting(self):
+        with closing(b.open_db(self.root, "owner")) as db:
+            b.submit(db, "old", "old", "one", self.ids[0])
+            old = comment("old", "old request", "one")
+            old["snippet"]["publishedAt"] = "2020-01-01T00:00:00Z"
+            self.api.inputs.append(old)
+            for _ in range(2):
+                w.scan(self.api, "owner", db)
+                self.assertEqual(dict(db.execute("SELECT * FROM comment_threads")),
+                                 {"old": "channelSong", "a": "channelSong"})
+                self.assertEqual(db.execute("SELECT count(*) FROM requests").fetchone()[0], 2)
+
     def process(self, v, *args):
         self.calls.append(v)
         self.uploads += 1
@@ -111,6 +123,29 @@ class BacklogTests(unittest.TestCase):
 
     def cycle(self):
         w.run_cycle(self.api, self.config, {})
+
+    def test_deferred_retry_then_pause_and_resume(self):
+        jobs = self.root / "jobs"
+        video = self.ids[0]
+        (jobs / video).mkdir(parents=True)
+        (self.root / "debug-status.json").write_text('{"resume_at":2000}')
+        with patch.object(w.batch, "JOBS", jobs), self.db() as db:
+            b.submit(db, "request", "", "author", video)
+            b.page(db, db.execute("SELECT * FROM requests").fetchone(), [video])
+            item = b.claim(db, 100)
+            with db:
+                w.defer_track(db, item, "owner", 100)
+            self.assertIsNone(b.next_track(db, 399))
+        with patch.object(w.batch, "JOBS", jobs), self.db() as db:
+            item = b.claim(db, 400)
+            w.defer_track(db, item, "owner", 400)
+            self.assertIsNone(b.next_track(db, 1999))
+            self.assertEqual(b.next_track(db, 2001)["video"], video)
+            w.defer_track(db, item, "owner", 2001)
+            self.assertEqual(b.get(db, "wait:" + video), "2301")
+            (jobs / video / "upload-owner.json").write_text("{}")
+            w.defer_track(db, item, "owner", 500)
+            self.assertEqual(b.get(db, "wait:" + video), "800")
 
     def test_daily_sources(self):
         with self.db() as db:

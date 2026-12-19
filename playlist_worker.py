@@ -147,6 +147,10 @@ def scan(session, channel, db):
     else:
         with db:
             b.put(db, "cutover", cursor)
+    # Recover host videos for older requests during normal pagination.
+    missing = {row[0] for row in db.execute("""
+        SELECT parent FROM requests WHERE parent != ''
+        EXCEPT SELECT parent FROM comment_threads""")}
     added = 0
     for thread in comment_pages(session, "commentThreads", {
             "part": "snippet,replies", "allThreadsRelatedToChannelId": channel, "order": "time"}):
@@ -154,6 +158,10 @@ def scan(session, channel, db):
         if not snippet.get("videoId"):
             continue
         top = snippet["topLevelComment"]
+        if top["id"] in missing:
+            with db:
+                db.execute("INSERT OR IGNORE INTO comment_threads VALUES (?,?)",
+                           (top["id"], snippet["videoId"]))
         replies = thread.get("replies", {}).get("comments", [])
         if snippet["totalReplyCount"] > len(replies):
             replies = comment_pages(session, "comments", {"part": "snippet", "parentId": top["id"]})
@@ -168,7 +176,10 @@ def scan(session, channel, db):
                     start = db.total_changes
                     for source, playlist in request_links(detail.get("textOriginal") or detail["textDisplay"]):
                         b.submit(db, comment["id"], top["id"], author or comment["id"], source, playlist)
-                    added += db.total_changes - start
+                    if db.total_changes > start:
+                        added += db.total_changes - start
+                        db.execute("INSERT OR IGNORE INTO comment_threads VALUES (?,?)",
+                                   (top["id"], snippet["videoId"]))
     with db:
         b.put(db, "before", until.isoformat())
     LOG.info("Comment scan added %d request(s)", added)
@@ -344,6 +355,22 @@ class AccountedSession:
         return response
 
 
+def defer_track(db, item, channel, now):
+    """Allow one retry per track while the debugger has no runs left."""
+    key = "wait:" + item["video"]
+    try:
+        status = json.loads((batch.JOBS.parent / "debug-status.json").read_text(encoding="utf-8"))
+        resume = int(status.get("resume_at") or 0) + 1
+    except (OSError, ValueError, TypeError, AttributeError):
+        resume = 0
+    retry_at = now + 300
+    # The previous wait survives a claim and is cleared when the track finishes.
+    if resume > retry_at and b.get(db, key) and not (
+            batch.JOBS / item["video"] / f"upload-{channel}.json").exists():
+        retry_at = resume
+    b.put(db, key, str(retry_at))
+
+
 def process_backlog(session, config, options, db, meter):
     channel, failed_id = config["channel"], config["failed"]
     args = SimpleNamespace(
@@ -416,7 +443,7 @@ def process_backlog(session, config, options, db, meter):
             # Yield to another requester on the next run, without losing this song.
             with db:
                 db.execute("UPDATE requests SET turn=? WHERE id=?", (time.time_ns(), item["id"]))
-                b.put(db, "wait:" + video, str(int(time.time()) + 300))
+                defer_track(db, item, channel, int(time.time()))
                 if "uploadLimitExceeded" in str(error):
                     b.put(db, "channel_pause", str(int(time.time()) + 86400))
             if any(word in str(error) for word in ("quotaExceeded", "dailyLimitExceeded")):

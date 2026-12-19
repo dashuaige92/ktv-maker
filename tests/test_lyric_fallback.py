@@ -65,8 +65,10 @@ class LyricFallbackTests(unittest.TestCase):
 
     def test_no_model_or_subtitles(self):
         self.model.return_value = self.subtitles.return_value = None
-        with self.assertRaises(batch.LyricsNeeded):
+        with patch("builtins.print") as output, self.assertRaises(batch.LyricsNeeded):
             self.lookup()
+        output.assert_any_call("KTV_LYRICS fixture no-timing", flush=True)
+        output.assert_any_call("KTV_LYRICS fixture no-model", flush=True)
         self.utaten.assert_not_called()
         self.split.assert_not_called()
         self.subtitles.assert_called_once()
