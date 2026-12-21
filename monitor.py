@@ -102,7 +102,13 @@ def observe(log, t, pid, msg):
         elif "No usable timing from timed LRC" in msg:
             if not any("subtitle" in s for s in run.get("diagnostics", [])):
                 note("Japanese subtitles — no verified timing obtained.")
-            run["detail"] = "Lyrics — timing fallback exhausted."
+            notes = run.get("diagnostics", [])
+            if any("text matched the vocals" in entry for entry in notes):
+                run["detail"] = "Published lyrics did not match the vocals closely enough."
+            elif all(LYRIC_NOTES[key] in notes for key in ("missing-UtaTen", "missing-LRCLIB")):
+                run["detail"] = "No published lyrics or verified subtitles found."
+            else:
+                run["detail"] = "Lyrics — timing fallback exhausted."
         elif run["outcome"] == "Deferred":
             code = re.search(r"LALAL\.AI [\w/]+ returned HTTP (\d{3})", msg)
             if code:

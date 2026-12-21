@@ -1,4 +1,6 @@
+import json
 import sys
+from urllib.parse import parse_qs, urlsplit
 import unittest
 from unittest.mock import Mock, patch
 
@@ -12,6 +14,29 @@ def page(title, artist="Cloud"):
 
 
 class RomanizedReferenceTests(unittest.TestCase):
+    def test_google_results_only_supply_validated_utaten_pages(self):
+        wrong = "https://utaten.com/lyric/ja1/"
+        right = "https://utaten.com/lyric/ja2/"
+        listing = {"organic_results": [
+            {"link": "https://example.com/lyric/ja5/"},
+            {"link": wrong}, {"link": right}, {"link": right.rstrip("/")},
+        ]}
+        with patch.dict("os.environ", KTV_SERPAPI_KEY="fixture"), patch.object(
+                utaten, "fetch", side_effect=[json.dumps(listing), page("Other"), page("Blue Boat")]) as fetch:
+            self.assertEqual(utaten.lyric_lines("Blue Boat", "Cloud")[2], right)
+        google, *pages = [call.args[0] for call in fetch.call_args_list]
+        self.assertEqual(urlsplit(google).hostname, "serpapi.com")
+        self.assertEqual(parse_qs(urlsplit(google).query)["q"], ["utaten Blue Boat Cloud"])
+        self.assertEqual(pages, [wrong, right])
+
+    def test_google_error_uses_yahoo_without_logging_the_key(self):
+        url = "https://utaten.com/lyric/ja1/"
+        with patch.dict("os.environ", KTV_SERPAPI_KEY="test-secret"), patch.object(
+                utaten, "fetch", side_effect=[OSError("test-secret"), url]) as fetch, self.assertLogs() as logs:
+            self.assertEqual(utaten.search_lyric_pages("Blue Boat", None), [url])
+        self.assertEqual(urlsplit(fetch.call_args.args[0]).hostname, "search.yahoo.co.jp")
+        self.assertNotIn("test-secret", str(logs.output))
+
     def test_primary_heading_preserves_subtitle_and_version(self):
         def primary(extra="", artist="Cloud"):
             return page("空 <span>Blue Sky</span>" + extra +

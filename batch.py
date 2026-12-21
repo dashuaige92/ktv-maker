@@ -3,6 +3,7 @@
 import argparse
 import copy
 import hashlib
+from itertools import chain
 import json
 from pathlib import Path
 import re
@@ -18,11 +19,11 @@ import os
 import split
 from artwork import source_cover
 from ktv import INLINE, KANA, audio_duration, file_digest, parse_lrc
-from lookup import music_video_credits, credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args
+from lookup import music_video_credits, credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args, video_lyric_titles
 from lyric_timing import plain_lines, retime_lyrics, transcribe_lines
 from subtitle_lyrics import caption_lrc
 from upload import DEFAULT_VISIBILITY, VISIBILITIES, save_json
-from utaten import lyric_lines, normalized, romanized_title_matches
+from utaten import normalized, romanized_title_matches, vocal_lyric_pages
 
 
 ROOT = Path(__file__).resolve().parent
@@ -134,10 +135,9 @@ def whisper_model(args):
 
 
 def reference_lines(title, artist, url, candidates, duration, *, allow_romaji=False):
-    result = (lyric_lines(title, artist, url, allow_romaji=True) if allow_romaji
-              else lyric_lines(title, artist, url))
-    if url or result[0]:
-        return result
+    yield from vocal_lyric_pages(title, artist, url, allow_romaji=allow_romaji)
+    if url:
+        return
     # A localized credit can differ from the English Topic channel. Require a
     # unique catalog credit and still check the resulting lyrics against audio.
     credits = {entry["artistName"] for entry in candidates if entry.get("artistName")
@@ -146,8 +146,7 @@ def reference_lines(title, artist, url, candidates, duration, *, allow_romaji=Fa
     if len(credits) == 1:
         alternate = credits.pop()
         if credit_key(alternate) != credit_key(artist or ""):
-            return lyric_lines(title, alternate)
-    return result
+            yield from vocal_lyric_pages(title, alternate)
 
 
 def subtitle_candidates(title, artist, duration):
@@ -273,15 +272,13 @@ def timing_references(title, artist, duration, url, candidates, aliases, allow_r
     if provided_lines:
         yield "provided", provided_lines, artist, ""
 
-    lines, credit, source = reference_lines(title, artist, url, candidates, duration,
-                                             allow_romaji=allow_romaji)
-    yield "UtaTen", lines, credit, source
-    for alias in aliases:
-        if allow_romaji and alias[1] == artist:
-            lines, credit, source = lyric_lines(*alias, allow_romaji=True)
-        else:
-            lines, credit, source = lyric_lines(*alias)
+    for lines, credit, source in reference_lines(title, artist, url, candidates, duration,
+                                                  allow_romaji=allow_romaji):
         yield "UtaTen", lines, credit, source
+    if not url:
+        for alias in aliases:
+            for lines, credit, source in vocal_lyric_pages(*alias, allow_romaji=allow_romaji and alias[1] == artist):
+                yield "UtaTen", lines, credit, source
 
     tried = set()
     for entry in candidates[:3]:
@@ -291,7 +288,22 @@ def timing_references(title, artist, duration, url, candidates, aliases, allow_r
             yield "LRCLIB", plain_lines(plain), entry.get("artistName"), ""
 
 
-def timed_lyrics(video_id, audio, duration, args, override, job):
+def video_lyric_references(title, artist, aliases, cover):
+    credit_filter = None if cover else artist
+    for alias in aliases:
+        if credit_key(alias) == credit_key(title) and not (cover and artist):
+            continue
+        for text, credit, url in vocal_lyric_pages(alias, credit_filter):
+            yield "UtaTen", text, credit, url, cover
+        entries = lyric_candidates(alias, credit_filter)
+        plain_entries = [entry for entry in entries if entry.get("plainLyrics")]
+        credits = {credit_key(entry.get("artistName") or "") for entry in plain_entries}
+        if len(credits) == 1:
+            for plain in dict.fromkeys(entry["plainLyrics"] for entry in plain_entries[:3]):
+                yield "LRCLIB", plain_lines(plain), plain_entries[0].get("artistName"), "", cover
+
+
+def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=None):
     if all(override.get(key) for key in ("title", "artist")):
         metadata = {key: override[key] for key in ("title", "artist")}
     else:
@@ -318,6 +330,13 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
         return retime_lyrics(source, vocals(), duration, model, job)
 
     provided = override.get("lyrics")
+    video_aliases = []
+    automatic = not any(key in override for key in ("lyrics", "title", "artist", "candidate", "utaten_url"))
+    cover = False
+    if automatic:
+        titles, cover = video_lyric_titles(metadata.get("video_title", title), artist,
+                                          metadata.get("channel"))
+        video_aliases = titles
     lines = []
     candidates = []
     reference_aliases = []
@@ -334,7 +353,8 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
             video_id, metadata, duration, override, job, model)
         try:
             lyric = matched_lyrics(candidates, artist, duration, override.get("candidate"),
-                                   job / "source.lrc", verify_timing, verify_artist=verify_artist)
+                                   job / "source.lrc", verify_timing,
+                                   verify_artist=verify_artist or cover)
         except LyricsNeeded as error:
             print(f"KTV_LYRICS {video_id} {getattr(error, 'diagnostic', 'timed-miss')}", flush=True)
             print(f"{video_id}: {error}. Checking published lyrics for Whisper timing.", flush=True)
@@ -342,25 +362,40 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
         if lyric is not None:
             return title, artist or "", lyric, backing
 
+    failure = None
     if model is not None:
         references = timing_references(
             title, artist, duration, override.get("utaten_url", ""),
             candidates, reference_aliases, allow_romaji, lines)
         available = set()
-        for label, text, credited, url in references:
+        tried = set()
+        regular = ((*reference, cover and reference[0] == "UtaTen" and not override.get("utaten_url"))
+                   for reference in references)
+        fallback = video_lyric_references(title, artist, video_aliases, cover)
+        for label, text, credited, url, cover_reference in chain(regular, fallback):
             if not text:
                 continue
             available.add(label)
-            print(f"{video_id}: estimating {label} lyric timing with Whisper.", flush=True)
+            if tuple(text) in tried:
+                continue
+            tried.add(tuple(text))
+            source = url or label
+            print(f"{video_id}: estimating lyric timing from {source} with Whisper.", flush=True)
             result = transcribe_lines(text, vocals(), duration, model, job, args.nextfire)
             if result is None:
-                print(f"{video_id}: transcript did not match enough of the {label} lyrics.", flush=True)
+                print(f"{video_id}: transcript did not match enough lyrics from {source}.", flush=True)
                 continue
             lyric = job / "transcription-draft.lrc"
             save_json(lyric, result)
             if url:
                 print(f"{video_id}: lyric text from {url}", flush=True)
-            return title, artist or credited or "", lyric, backing
+            if attribution is not None and cover_reference and credited:
+                attribution["cover_lyric_credit"] = " ".join(credited.split())[:160]
+                if url:
+                    attribution["cover_lyric_url"] = url
+            return title, artist or ("" if cover_reference else credited or ""), lyric, backing
+        failure = ("the lyric text we found did not match the vocals" if available
+                   else "we couldn't find published lyrics or verified subtitles")
         if not provided:
             for provider in ("UtaTen", "LRCLIB"):
                 if provider not in available:
@@ -373,7 +408,9 @@ def timed_lyrics(video_id, audio, duration, args, override, job):
         lyric = subtitle_lyrics(video_id, duration, title, artist or "", override, job)
         if lyric is not None:
             return title, artist or "", lyric, backing
-    raise LyricsNeeded("No usable timing from timed LRC, published lyrics with Whisper, or verified subtitles.")
+    error = LyricsNeeded("No usable timing from timed LRC, published lyrics with Whisper, or verified subtitles.")
+    error.public_reason = failure
+    raise error
 
 
 def matched_lyrics(candidates, artist, duration, candidate, lyric, verify_timing, *, verify_artist=False):
@@ -595,12 +632,14 @@ def process(video_id, args, override, job):
     if duration > MAX_TRACK_SECONDS:
         raise TrackTooLong(TRACK_TOO_LONG)
     print(f"KTV_STAGE {video_id} Lyrics", flush=True)
-    title, artist, lyric, backing = timed_lyrics(video_id, audio, duration, args, override, job)
+    attribution = {}
+    title, artist, lyric, backing = timed_lyrics(video_id, audio, duration, args, override, job,
+                                               attribution=attribution)
     text = lyric.read_text(encoding="utf-8-sig")
     parse_lrc(text)
     print(f"KTV_STAGE {video_id} Readings", flush=True)
     if KANA.search(text):
-        utaten_url = override.get("utaten_url", "")
+        utaten_url = override.get("utaten_url") or attribution.get("cover_lyric_url", "")
         refresh = override.get("refresh_ruby", True)
         ruby_key = hashlib.sha256(file_digest(lyric) + json.dumps(
             [title, artist, utaten_url, refresh], ensure_ascii=False).encode("utf-8")).hexdigest()
@@ -632,7 +671,7 @@ def process(video_id, args, override, job):
     print(f"KTV_STAGE {video_id} Render", flush=True)
     video = render_song(lyric, backing, backdrop, override, job)
     record = {"id": video_id, "title": title, "status": "rendered",
-              "video": str(video), "timing": timing}
+              "video": str(video), "timing": timing, **attribution}
     window = json.loads(video.with_name("end-screen.json").read_text(encoding="utf-8"))
     if window:
         record["end_screen"] = window

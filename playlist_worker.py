@@ -413,8 +413,9 @@ def process_backlog(session, config, options, db, meter):
                     b.finish(db, item, "too_long", "the source video exceeds the 10-minute limit")
                     continue
                 except batch.NeedsAttention as error:
-                    reason = ("we couldn't find reliable lyric timing" if isinstance(error, batch.LyricsNeeded)
-                              else "the song needs manual review")
+                    reason = "the song needs manual review"
+                    if isinstance(error, batch.LyricsNeeded):
+                        reason = getattr(error, "public_reason", None) or "we couldn't find reliable lyric timing"
                     save_json(job / "failed-reason.json", json.dumps(reason.capitalize() + "."))
                     if failed is None:
                         verify_playlists(session, channel, [failed_id])
@@ -439,7 +440,9 @@ def process_backlog(session, config, options, db, meter):
                     for entry in failed.get(video, []):
                         api(session, "DELETE", "playlistItems", expected=204, params={"id": entry})
                     failed.pop(video, None)
-                b.finish(db, item, "completed", url=record["url"], flagged=record.get("sweep_flags"))
+                credit = record.get("cover_lyric_credit")
+                note = f"We used lyrics credited to {credit} and timed them to your cover." if credit else ""
+                b.finish(db, item, "completed", reason=note, url=record["url"], flagged=record.get("sweep_flags"))
                 try:
                     housekeeping.confirm(job, channel, record)
                 except OSError as error:

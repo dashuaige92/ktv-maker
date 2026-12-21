@@ -13,6 +13,13 @@ STAGES = {"Source & lyrics", "Source", "Lyrics", "Readings", "Vocal analysis", "
 STATES = {"Failed", "Completed", "Queued", "Processing", "YouTube", "Rejected", "Deferred"}
 
 
+LYRIC_ISSUES = {
+    "we couldn't find reliable lyric timing": "Could not verify lyric timing.",
+    "the lyric text we found did not match the vocals": "Published lyrics did not match the vocals closely enough.",
+    "we couldn't find published lyrics or verified subtitles": "No published lyrics or verified subtitles found.",
+}
+
+
 def public_song(song):
     v = song["id"]
     status = song["status"]
@@ -42,8 +49,8 @@ def public_song(song):
         item["times"] = times
     if song.get("past") and status == "Completed":
         item["recovered"] = True
-    if status == "Failed" and song.get("reason") == "we couldn't find reliable lyric timing":
-        item["issue"] = "Could not verify lyric timing."
+    if status == "Failed" and (issue := LYRIC_ISSUES.get(song.get("reason"))):
+        item["issue"] = issue
     return item
 
 

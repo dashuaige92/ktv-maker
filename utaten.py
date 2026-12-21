@@ -2,6 +2,9 @@
 
 from difflib import SequenceMatcher
 from html import unescape
+import json
+import logging
+import os
 import re
 import unicodedata
 from urllib.parse import unquote, urlencode, urlsplit
@@ -166,6 +169,52 @@ def validated_url(url):
     return BASE + parts.path
 
 
+def search_lyric_pages(title, artist):
+    key = os.environ.get("KTV_SERPAPI_KEY")
+    if key:
+        query = " ".join(filter(None, ("utaten", title, artist)))
+        params = dict(engine="google", q=query, hl="ja", gl="jp", api_key=key)
+        try:
+            data = json.loads(fetch("https://serpapi.com/search.json?" + urlencode(params)))
+            if not isinstance(data, dict) or data.get("error"):
+                raise ValueError("Search provider returned an error")
+        except (OSError, ValueError):
+            logging.warning("Google lyric search unavailable; checking Yahoo! Japan.")
+        else:
+            pages = {}
+            for result in data.get("organic_results") or []:
+                link = result.get("link") if isinstance(result, dict) else None
+                if not isinstance(link, str):
+                    continue
+                try:
+                    page = validated_url(link)
+                except ValueError:
+                    continue
+                pages.setdefault(page.rstrip("/"), page)
+                if len(pages) == 5:
+                    break
+            return list(pages.values())
+
+    query = " ".join(filter(None, (title, artist, "うたてん")))
+    listing = unquote(fetch("https://search.yahoo.co.jp/search?" + urlencode({"p": query})))
+    # Nested search redirects can encode the destination twice.
+    # Decode only encoded destinations so other listing text stays intact.
+    listing = re.sub(r"https%3a%2f%2f(?:www\.)?utaten\.com%2flyric%2f[a-z]{2}\d+(?:%2f)?", lambda m: unquote(m[0]),
+                     listing, flags=re.I)
+    # Search results may embed JSON-escaped URLs or delimit a
+    # redirect destination with /RK=... after its trailing slash.
+    listing = re.sub(r"\\(?:/|u002[fF])", "/", listing)
+    links = re.finditer(
+        r"https://(?:www\.)?utaten\.com(/lyric/[a-z]{2}\d+/?)(?:(?![\w/-])|(?=/RK=\d+\b))", listing)
+    pages = {}
+    for link in links:
+        path = link[1]
+        pages.setdefault(path.rstrip("/"), BASE + path)
+        if len(pages) == 5:
+            break
+    return list(pages.values())
+
+
 def title_dividers(name):
     # A paired long mark can frame an English subtitle. Preserve vowel
     # length in the Japanese stem and require the entire subtitle.
@@ -223,6 +272,15 @@ def canonical_ruby_span(match):
 
 
 def lyric_lines(title, artist, url="", *, allow_romaji=False):
+    return next(iter_lyric_pages(title, artist, url, allow_romaji=allow_romaji), ([], artist, ""))
+
+
+def vocal_lyric_pages(title, artist, url="", *, allow_romaji=False):
+    """Yield search results for independent verification against the vocals."""
+    yield from iter_lyric_pages(title, artist, url, allow_romaji=allow_romaji, verify_vocals=True)
+
+
+def iter_lyric_pages(title, artist, url, *, allow_romaji, verify_vocals=False):
     if url:
         urls = [validated_url(url)]
     else:
@@ -235,26 +293,6 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
                 r"([A-Za-z0-9]+(?:\s+[A-Za-z0-9]+)+)\s*[-–—]", title.strip())
             if parts:
                 search_title = parts[1]
-        def search(term):
-            query = " ".join(filter(None, (term, artist, "うたてん")))
-            listing = unquote(fetch("https://search.yahoo.co.jp/search?" + urlencode({"p": query})))
-            # Nested search redirects can encode the destination twice.
-            # Decode only encoded destinations so other listing text stays intact.
-            listing = re.sub(r"https%3a%2f%2f(?:www\.)?utaten\.com%2flyric%2f[a-z]{2}\d+(?:%2f)?", lambda m: unquote(m[0]),
-                             listing, flags=re.I)
-            # Search results may embed JSON-escaped URLs or delimit a
-            # redirect destination with /RK=... after its trailing slash.
-            listing = re.sub(r"\\(?:/|u002[fF])", "/", listing)
-            links = re.finditer(
-                r"https://(?:www\.)?utaten\.com(/lyric/[a-z]{2}\d+/?)(?:(?![\w/-])|(?=/RK=\d+\b))", listing)
-            pages = {}
-            for link in links:
-                path = link[1]
-                pages.setdefault(path.rstrip("/"), BASE + path)
-                if len(pages) == 5:
-                    break
-            return list(pages.values())
-
         terms = [search_title]
         if search_title != title:
             terms.append(title)
@@ -271,9 +309,9 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
                 if phonetic or len(seen) >= 5:
                     return
                 try:
-                    listing = search(term)
+                    listing = search_lyric_pages(term, artist)
                 except (OSError, ValueError):
-                    if not index:
+                    if not index and not verify_vocals:
                         raise
                     continue
                 for link in listing:
@@ -288,7 +326,12 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
     matches = []
     phonetic = []
     for candidate in urls:
-        page = fetch(candidate)
+        try:
+            page = fetch(candidate)
+        except (OSError, UnicodeError):
+            if url or not verify_vocals:
+                raise
+            continue
         # Normalize presentation attributes before extracting both the
         # contextual title reading and the unannotated lyric lines.
         page = re.sub(r"<span\b([^<>]*)>", canonical_ruby_span, page, flags=re.I)
@@ -312,9 +355,15 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
         credit_page = HTML_RUBY.sub(lambda m: m[1] or m[2], page)
         credit_page = READING.sub(r"\1", credit_page)
         credit, lyric = ARTIST.search(credit_page), lyric_block(page)
-        if not (heading and credit and lyric):
+        if not lyric:
             continue
-        credited = unescape(TAG.sub("", credit[1])).strip()
+        credited = unescape(TAG.sub("", credit[1])).strip() if credit else ""
+        if verify_vocals:
+            if lines := plain_page_lines(lyric[1]):
+                yield lines, credited, candidate
+            continue
+        if not (heading and credit):
+            continue
         if not url and artist and normalized(credited) != normalized(artist):
             continue
         exact = url or same_title(heading, title)
@@ -334,11 +383,7 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
             reading = title_text(READING.sub(title_reading, title_page))
             if not reading or not romanized_title_matches(reading, title):
                 continue
-        body = HTML_RUBY.sub(lambda m: m[1] or m[2], lyric[1])
-        body = READING.sub(lambda match: match[1], body)
-        body = re.sub(r"<br\s*/?>", "\n", body, flags=re.I)
-        lines = [line.strip() for line in unescape(TAG.sub("", body)).splitlines() if line.strip()]
-        if lines:
+        if lines := plain_page_lines(lyric[1]):
             if not exact:
                 phonetic.append((lines, credited, candidate))
                 continue
@@ -346,7 +391,15 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
             if artist or url:
                 break
     matches = matches or phonetic
-    return matches[0] if len(matches) == 1 else ([], artist, "")
+    if len(matches) == 1:
+        yield matches[0]
+
+
+def plain_page_lines(markup):
+    body = HTML_RUBY.sub(lambda m: m[1] or m[2], markup)
+    body = READING.sub(lambda match: match[1], body)
+    body = re.sub(r"<br\s*/?>", "\n", body, flags=re.I)
+    return [line.strip() for line in unescape(TAG.sub("", body)).splitlines() if line.strip()]
 
 
 def metadata(source, tag):
@@ -372,9 +425,7 @@ def reference(source, title="", artist="", url="", refresh_ruby=True):
         paths = re.findall(r'href=["\'](/lyric/[a-z]{2}\d+/?)(?=["\'])', listing)
         candidates = [BASE + path for path in paths]
         if not candidates:
-            query = " ".join(filter(None, (title or first[:30], artist if title else "", "うたてん")))
-            listing = unquote(fetch("https://search.yahoo.co.jp/search?" + urlencode({"p": query})))
-            candidates = re.findall(r"https://utaten\.com/lyric/[a-z]{2}\d+/?", listing)
+            candidates = search_lyric_pages(title or first[:30], artist if title else "")
         candidates = list(dict.fromkeys(candidates))[:5]
     best = (source, 0, 0.0, None)
     for candidate in candidates:

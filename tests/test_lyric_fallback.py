@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import batch
 import lyric_timing
+import utaten
 
 
 class LyricFallbackTests(unittest.TestCase):
@@ -21,7 +22,7 @@ class LyricFallbackTests(unittest.TestCase):
         self.mock("lyric_candidates", self.entries)
         self.model = self.mock("whisper_model", "model")
         self.split = self.mock("split_track", self.job / "backing.flac")
-        self.utaten = self.mock("lyric_lines", (["The lake is still"], "Cloud", "fixture"))
+        self.utaten = self.mock("vocal_lyric_pages", [(["The lake is still"], "Cloud", "fixture")])
         self.transcribe = self.mock("transcribe_lines", None)
         self.subtitles = self.mock("subtitle_lyrics", self.job / "subtitle-draft.lrc")
 
@@ -33,6 +34,46 @@ class LyricFallbackTests(unittest.TestCase):
     def lookup(self):
         return batch.timed_lyrics("fixture", None, 90, SimpleNamespace(nextfire=None),
                                   self.override, self.job)
+
+    def test_cover_reference_is_aligned_to_submitted_audio_and_credited(self):
+        title = '【Singer】”青い舟 / Blue Boat" 歌いました'
+        self.override.clear()
+        self.entries.clear()
+        self.mock("lookup_song", (dict(title=title, artist=None, channel="Singer"), None))
+        self.utaten.side_effect = [
+            [], [(self.plain, "Original Artist", "https://utaten.com/lyric/ja123/")],
+        ]
+        self.transcribe.return_value = self.timed
+        attribution = {}
+        result = batch.timed_lyrics("fixture", None, 90, SimpleNamespace(nextfire=None),
+                                    self.override, self.job, attribution=attribution)
+        self.assertEqual(result[:2], (title, ""))
+        self.utaten.assert_called_with("青い舟", None)
+        self.transcribe.assert_called_once_with(self.plain, self.job / "lead-vocal.flac",
+                                                90, "model", self.job, None)
+        self.assertEqual(attribution["cover_lyric_credit"], "Original Artist")
+        self.subtitles.assert_not_called()
+
+    def test_presentation_tag_is_removed_but_song_version_is_kept(self):
+        title = "Lake [Acoustic] [Original MV]"
+        self.override.clear()
+        self.entries.clear()
+        self.mock("lookup_song", (dict(title=title, artist="Cloud"), None))
+        self.utaten.side_effect = [[], [(self.plain, "Cloud", "")]]
+        self.transcribe.return_value = self.timed
+        self.assertEqual(self.lookup()[0], title)
+        self.utaten.assert_called_with("Lake [Acoustic]", "Cloud")
+
+    def test_failure_distinguishes_missing_and_unmatched_text(self):
+        self.entries.clear()
+        self.subtitles.return_value = None
+        with self.assertRaises(batch.LyricsNeeded) as mismatch:
+            self.lookup()
+        self.assertIn("did not match", mismatch.exception.public_reason)
+        self.utaten.return_value = []
+        with self.assertRaises(batch.LyricsNeeded) as missing:
+            self.lookup()
+        self.assertIn("couldn't find published lyrics", missing.exception.public_reason)
 
     def test_timed_then_cached(self):
         self.entries[0]["syncedLyrics"] = self.timed
@@ -56,6 +97,30 @@ class LyricFallbackTests(unittest.TestCase):
         self.assertEqual([call.args[0] for call in self.transcribe.call_args_list],
                          [["The lake is still"], self.plain])
         self.split.assert_called_once()
+        self.subtitles.assert_not_called()
+
+    def test_rejected_page_advances_to_next_search_result(self):
+        first = "https://utaten.com/lyric/ja123/"
+        second = "https://utaten.com/lyric/ja456/"
+
+        def page(heading, artist, lines):
+            return (f'<h2 class="newLyricTitle__main">{heading}</h2>'
+                    f'<a href="/artist/42/"><span itemprop="name">{artist}</span></a>'
+                    '<div class="hiragana">' + "<br>".join(lines) + "</div>")
+
+        pages = {first: page("Lake", "Cloud", ["Thunder breaks the silence", "Find a place to hide"]),
+                 second: page("Blue Lake", "Cloud Harbor", self.plain)}
+        self.transcribe.side_effect = lyric_timing.transcribe_lines
+        words = [(start, start + 2, line) for start, line in zip((1, 5, 9), self.plain)]
+        with (patch.object(batch, "vocal_lyric_pages", utaten.vocal_lyric_pages),
+              patch.object(utaten, "search_lyric_pages", return_value=[first, second]),
+              patch.object(utaten, "fetch", side_effect=pages.__getitem__) as fetch,
+              patch("lyric_timing.transcript", return_value=words)):
+            for _ in range(2):
+                draft = self.lookup()[2]
+                self.assertIn(self.plain[0], draft.read_text(encoding="utf-8"))
+        self.assertEqual([call.args[0] for call in fetch.call_args_list], [first, second] * 2)
+        self.assertEqual(self.transcribe.call_count, 4)
         self.subtitles.assert_not_called()
 
     def test_duplicate_plain_attempted_once_before_subtitles(self):

@@ -18,6 +18,45 @@ from ktv import parse_lrc
 PRESENTATION_TAG = r"(?:official(?: music video| video| audio| mv)?|music video|lyric(?:s| video)?|audio|mv|hd|4k|公式)"
 
 
+COVER_TAG = r"(?:cover|cover version|歌ってみた|歌いました|カバー)"
+VIDEO_TAG = rf"(?:{PRESENTATION_TAG}|{COVER_TAG}|(?:original|dance) (?:mv|music video))"
+VIDEO_TAG_AT_EDGE = re.compile(rf"^[\s]*[\[(【]\s*({VIDEO_TAG})\s*[\])】]|"
+                               rf"[\[(【]\s*({VIDEO_TAG})\s*[\])】]\s*$", re.I)
+
+
+def video_lyric_titles(title, artist, channel):
+    """Return title variants to check as lyric text against the submitted vocals."""
+    title = unicodedata.normalize("NFKC", title).strip()
+    original = title
+    cover = False
+    while tag := VIDEO_TAG_AT_EDGE.search(title):
+        cover |= bool(re.fullmatch(COVER_TAG, tag[1] or tag[2], re.I))
+        title = (title[:tag.start()] + title[tag.end():]).strip()
+
+    japanese_cover = re.search(r"\s*(?:を)?(?:歌ってみた|歌いました)$", title)
+    byline = re.search(r"\s+(?:[-–—|]\s*)?(?:cover(?:ed)? by)\s+.+$", title, re.I)
+    if suffix := japanese_cover or byline:
+        title = title[:suffix.start()].strip()
+        cover = True
+    if cover:
+        performer = re.match(r"^[\[【]([^\]】]+)[\]】]\s*(.+)$", title)
+        credits = {credit_key(value) for value in (artist, channel) if value}
+        if performer and (japanese_cover or credit_key(performer[1]) in credits):
+            title = performer[2]
+        pair = re.fullmatch(r"(.+?)\s+[-–—/|]\s+(.+)", title)
+        if pair and credit_key(pair[2]) in credits:
+            title = pair[1]
+
+    quoted = re.fullmatch(r'["“”「『](.+)["“”」』]', title) if cover else None
+    if quoted:
+        title = quoted[1].strip()
+    variants = [title] if title and title != original else []
+    if quoted and (pair := re.fullmatch(r"(.+?)\s+/\s+([ -~]+)", title)):
+        if re.search(r"[ぁ-ヿ㐀-鿿]", pair[1]):
+            variants.insert(0, pair[1])
+    return variants, cover
+
+
 def credit_key(value):
     return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
 
@@ -160,6 +199,7 @@ def lookup_song(video_id: str, duration: float | None, candidate: int | None) ->
     music = youtube_music_credits(video_id)
     if music:
         title, artist = music
+        video_title = title
         try:
             channel = get_json("https://www.youtube.com/oembed", url=url, format="json")["author_name"]
         except (OSError, KeyError, ValueError):
@@ -167,14 +207,18 @@ def lookup_song(video_id: str, duration: float | None, candidate: int | None) ->
     else:
         metadata = get_json("https://www.youtube.com/oembed", url=url, format="json")
         title, channel = metadata["title"], metadata["author_name"]
+        video_title = title
         artist = channel.removesuffix(" - Topic") if channel.endswith(" - Topic") else None
     if artist is None:
         title, artist = music_video_credits(url, title)
     if artist:
         matches = synced_candidates(title, artist, duration)
+    elif video_lyric_titles(video_title, artist, channel)[1]:
+        matches = []
     else:
         title, artist, matches = inferred_lyric_match(title, duration)
-    result = {"id": video_id, "title": title, "artist": artist, "channel": channel}
+    result = {"id": video_id, "title": title, "artist": artist, "channel": channel,
+              "video_title": video_title}
     if artist is None:
         result["status"] = "needs_artist_review"
         return result, None

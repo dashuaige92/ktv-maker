@@ -29,6 +29,8 @@ The default is Mel-Band via the Windows GPU client (#58, #59). Oracle CPU infere
 - Issue #57 records lyric fallback diagnostics in the worker journal. The monitor replays retained events once for v3 history. While the rolling debugger run limit is full, a second processing error pauses the song until the next slot. Upload receipts remain eligible for confirmation.
 - When timed LRCLIB fails, batch.timing_references supplies UtaTen then plain LRCLIB lyrics to Faster Whisper. Verified Japanese subtitles come last. A supplied untimed lyrics file goes to Whisper first. Topic fallback can recover a unique native title from bilingual LRCLIB listings with matching artist, duration and full subtitle. Vocal verification still applies.
 
+- Issue #61 adds alternate lyric searches for decorated titles and recognizable covers. The vocal fallback tries UtaTen pages in search order and advances after a failed match, even if the title or artist differs. The upload receipt carries the cover lyric credit into the request reply. Set `KTV_SERPAPI_KEY` in the private worker environment to enable Google search results through SerpApi.
+
 ## Usage
 
 inference_usage.py reads private work/inference.jsonl. It logs numeric CLI receipts going forward, never lyrics or model responses. Cached translations do not invoke Codex. Missing fields count as incomplete. Crashes before logging can go uncounted. Token counts do not measure subscription percentages. Local desktop usage is separate from this report.

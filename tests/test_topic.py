@@ -78,7 +78,7 @@ class TopicTests(unittest.TestCase):
     @patch("batch.split_track", return_value=Path("fixture/backing.flac"))
     @patch("batch.retime_lyrics", return_value=(None, "mismatch"))
     @patch("batch.subtitle_lyrics", return_value=None)
-    @patch("batch.lyric_lines")
+    @patch("batch.vocal_lyric_pages")
     @patch("batch.transcribe_lines")
     @patch("batch.save_json")
     @patch("pathlib.Path.is_file", return_value=False)
@@ -88,13 +88,13 @@ class TopicTests(unittest.TestCase):
         search.side_effect = [[], [], [], [
             dict(id=3, duration=90, syncedLyrics=wrong, plainLyrics="A boat of paper")]]
         verse = ["朝の湖に", "小さな星を描く"]
-        lines.side_effect = [([], "Cloud", ""), (verse, "雲", "fixture")]
+        lines.side_effect = [[], [(verse, "雲", "fixture")]]
         transcribe.return_value = "[00:02.00]朝の湖に\n[00:06.00]小さな星を描く"
         job = Path("fixture")
         result = batch.timed_lyrics("source", None, 90, SimpleNamespace(nextfire=None), {}, job)
         search.assert_called_with("Lake", "Cloud")
         verify.assert_called_once()
-        lines.assert_called_with("湖", "雲")
+        lines.assert_called_with("湖", "雲", allow_romaji=False)
         transcribe.assert_called_once_with(verse, job / "lead-vocal.flac", 90, "model", job, None)
         subtitles.assert_not_called()
         self.assertEqual(result[:2], ("Lake - Morning light -", "Cloud"))
@@ -196,7 +196,7 @@ class LocalizedSubtitleTests(unittest.TestCase):
     @patch("batch.romanized_title_matches", side_effect=lambda name, title: title == "Fune")
     @patch("batch.split_track", return_value=Path("fixture/backing.flac"))
     @patch("batch.subtitle_lyrics", return_value=None)
-    @patch("batch.lyric_lines")
+    @patch("batch.vocal_lyric_pages")
     @patch("batch.transcribe_lines")
     @patch("batch.save_json")
     @patch("pathlib.Path.is_file", return_value=False)
@@ -205,7 +205,7 @@ class LocalizedSubtitleTests(unittest.TestCase):
                                                      credits, song, model):
         verse = ["夜明けの舟を", "小さな川に浮かべよう"]
         lines.side_effect = lambda title, artist, *args, **kwargs: (
-            verse if title == "舟" else [], artist, "fixture")
+            [(verse, artist, "fixture")] if title == "舟" else [])
         job = Path("fixture")
         args = SimpleNamespace(nextfire=None)
         timed = "[00:01.00]夜明けの舟を\n[00:04.00]小さな川に浮かべよう"

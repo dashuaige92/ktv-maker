@@ -230,6 +230,8 @@ def finish(db, item, result, reason="", url="", flagged=False):
             message = (f"Your karaoke request is ready! {url}" if url else
                        f"We couldn't make karaoke for https://youtu.be/{item['video']} "
                        f"because {reason}. We'll look into it.")
+            if url and reason:
+                message += "\n" + reason
             reply(db, item, "result", message)
         elif done == total or done % PROGRESS == 0:
             # rowid order can differ from completion order when processing is delayed.
@@ -238,7 +240,8 @@ def finish(db, item, result, reason="", url="", flagged=False):
                                (SELECT track FROM reported WHERE request=?) ORDER BY id""",
                               (key, key)).fetchall()
             title = "finished" if done == total else "progress"
-            details = [r["url"] or f"{r['video']}: {r['reason']}" for r in rows]
+            details = [" ".join(filter(None, (r["url"], r["reason"]))) if r["url"]
+                       else f"{r['video']}: {r['reason']}" for r in rows]
             if any(not r["url"] and r["reason"] != "cancelled by operator" for r in rows):
                 details.append("We’ll look into the unsuccessful requests.")
             reply(db, item, str(done),

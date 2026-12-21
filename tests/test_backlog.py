@@ -147,6 +147,18 @@ class BacklogTests(unittest.TestCase):
             w.defer_track(db, item, "owner", 500)
             self.assertEqual(b.get(db, "wait:" + video), "800")
 
+    def test_cover_credit_is_sent_once_after_confirmation(self):
+        video = self.ids[0]
+        self.api.inputs = [comment("a", "https://youtu.be/" + video, "one")]
+        receipt = {"url": "https://youtu.be/" + video, "cover_lyric_credit": "Original Artist"}
+        with patch.object(w.batch, "process", return_value=receipt) as process:
+            self.cycle()
+            self.cycle()
+        process.assert_called_once()
+        replies = [body for parent, body in self.api.sent if parent == "a" and "is ready!" in body]
+        self.assertEqual(len(replies), 1)
+        self.assertIn("We used lyrics credited to Original Artist and timed them to your cover.", replies[0])
+
     def test_daily_sources(self):
         with self.db() as db:
             m = b.Meter(db, 100)
