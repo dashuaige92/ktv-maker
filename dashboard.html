@@ -103,6 +103,7 @@ function show(){
  (s.reason&&(!s.failures?.length||s.status!=='Failed')?'<p><b>Issue</b> · '+esc(s.reason)+'</p>':'')+
  (s.status==='YouTube'?'<p>Upload received. Waiting for the worker to verify YouTube processing and finish follow-up tasks. Checks share the song queue.</p>':'')+
  (s.status==='Deferred'?'<p>Processing interrupted. '+esc(r?.detail||'')+' The song stays queued.</p>':'')+
+ (s.gpu_pending?'<p>Waiting for PC GPU</p>':'')+
  (['Deferred','YouTube'].includes(s.status)&&s.retry_at?'<p>'+(s.retry_at>d.at?'Next eligible check · '+esc(clock(s.retry_at)):'Eligible for another check · waiting for a worker turn')+'</p>':'')+
  (['Failed','Deferred'].includes(s.status)&&d.debugger.resume_at>d.at?'<p>Weekly debugger limit reached · next slot '+esc(clock(d.debugger.resume_at))+'</p>':'')+
  failureHistory(s)+

@@ -14,6 +14,7 @@ from urllib.error import HTTPError
 from filelock import FileLock
 
 import lyric_comment
+import os
 import split
 from artwork import source_cover
 from ktv import INLINE, KANA, audio_duration, file_digest, parse_lrc
@@ -105,7 +106,17 @@ def background_options(video_id, title, artist, override, job):
     return ["--no-background-library"]
 
 
+class GpuPending(Exception):
+    pass
+
+
 def split_track(audio, args, keep_lead):
+    if os.getenv("KTV_GPU_REMOTE") == "1" and args.stem_provider == "mel-band":
+        digest = file_digest(audio).hex()
+        folder = JOBS.parent / "stems" / f"{digest}-{split.PROVIDERS['mel-band']}"
+        if not all((folder / name).is_file() for name in split.STEMS):
+            raise GpuPending(digest)
+        return folder / split.STEMS[0]
     options = ["--keep-lead"] if keep_lead else []
     if getattr(args, "stem_provider", None):
         options.extend(["--stem-provider", args.stem_provider])

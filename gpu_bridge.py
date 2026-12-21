@@ -1,0 +1,152 @@
+"""SSH forced command on Oracle, outbound CUDA client on Windows."""
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+import re
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+from filelock import FileLock
+import split
+from ktv import audio_duration, file_digest
+
+WORK = Path(__file__).resolve().parent / "work"
+MODEL = split.PROVIDERS["mel-band"]
+LIMIT = 128 * 1024 * 1024
+
+
+def send(stream, path):
+    size = path.stat().st_size
+    if not 0 < size <= LIMIT:
+        raise ValueError("Invalid audio size")
+    stream.write(f"{size} {file_digest(path).hex()}\n".encode())
+    stream.write(path.read_bytes())
+    stream.flush()
+
+
+def receive(stream, path):
+    size, digest = stream.readline(100).decode().split()
+    size = int(size)
+    if not 0 < size <= LIMIT:
+        raise ValueError("Invalid audio size")
+    data = stream.read(size)
+    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("Incomplete or corrupt audio")
+    path.write_bytes(data)
+    return digest
+
+
+PENDING = """SELECT s.key,s.value FROM settings s WHERE s.key LIKE 'gpu:%'
+    AND EXISTS (SELECT 1 FROM tracks t JOIN requests r ON t.request=r.id
+        WHERE s.key='gpu:'||t.video AND t.result IS NULL AND r.phase='ready')"""
+
+
+def serve(db, reader, writer, work=WORK):
+    # Rotate before transfer so a failed job cannot stall other songs.
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(PENDING + " ORDER BY s.rowid LIMIT 1").fetchone()
+        if not row:
+            return
+        key, digest = row
+        db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", row)
+    video = key[4:]
+    if not re.fullmatch(r"[\w-]{11}", video, re.ASCII):
+        raise ValueError("Invalid video")
+    source = work / "sources" / (video + ".m4a")
+    if not source.exists() or file_digest(source).hex() != digest:
+        with db:
+            db.execute("DELETE FROM settings WHERE key=? AND value=?", row)
+        return
+    root = work / "stems"
+    root.mkdir(exist_ok=True)
+    dest = root / f"{digest}-{MODEL}"
+    with TemporaryDirectory(dir=root) as tmp:
+        folder = Path(tmp)
+        if not all((dest / name).is_file() for name in split.STEMS):
+            writer.write(f"{MODEL} {video}\n".encode())
+            send(writer, source)
+            duration = audio_duration(source)
+            for name in split.STEMS:
+                path = folder / name
+                receive(reader, path)
+                with path.open("rb") as stem:
+                    magic = stem.read(4)
+                if magic != b"fLaC" or abs(audio_duration(path) - duration) > 1:
+                    raise ValueError("Invalid stem format or duration")
+                subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", path,
+                                "-f", "null", "-"], check=True, timeout=90)
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute(PENDING + " AND s.key=? AND s.value=?", row).fetchone():
+                return
+            if folder.joinpath(split.STEMS[0]).exists():
+                dest.mkdir(exist_ok=True)
+                for name in split.STEMS:
+                    (folder / name).replace(dest / name)
+            db.execute("DELETE FROM settings WHERE key=?", (key,))
+
+
+def client(command):
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as proc:
+        try:
+            header = proc.stdout.readline(128)
+            if header:
+                model, video = header.decode().split()
+                if model != MODEL:
+                    raise ValueError("Model version mismatch")
+                logging.info("Starting %s", video)
+                with TemporaryDirectory(dir=WORK) as tmp:
+                    folder = Path(tmp)
+                    source = folder / "source.m4a"
+                    receive(proc.stdout, source)
+                    split.local_split(source, folder)
+                    for name in split.STEMS:
+                        send(proc.stdin, folder / name)
+            proc.stdin.close()
+            if proc.wait(timeout=210):
+                raise RuntimeError(proc.stderr.read(1024).decode(errors="replace"))
+            if header:
+                logging.info("Returned %s", video)
+            return bool(header)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+
+
+def listen(host):
+    ssh = Path.home() / ".ssh"
+    command = ["ssh.exe", "-T", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+               "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={ssh / 'ktv-oracle.pending'}",
+               "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=15",
+               "-i", ssh / "ktv-gpu", host, "serve"]
+    with FileLock(str(WORK / "gpu-client.lock"), timeout=0):
+        while True:
+            try:
+                if not client(command):
+                    time.sleep(3)
+            except Exception:
+                logging.exception("GPU exchange failed")
+                time.sleep(45)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["serve"]:
+        channel = json.loads((WORK / "playlist-worker.json").read_text())["channel"]
+        db_path = WORK / "playlist-jobs" / f"backlog-{channel}.sqlite3"
+        connection = sqlite3.connect(db_path.as_uri() + "?mode=rw", uri=True, timeout=15)
+        for _ in range(30):
+            if connection.execute(PENDING).fetchone():
+                serve(connection, sys.stdin.buffer, sys.stdout.buffer)
+                break
+            time.sleep(3)
+    else:
+        logging.basicConfig(filename=WORK / "gpu-client.log", level=logging.INFO,
+                            format="%(asctime)s %(message)s")
+        listen(sys.argv[1])

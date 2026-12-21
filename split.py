@@ -153,8 +153,11 @@ def provider_name(value=None):
     return name
 
 
+STEMS = ("backing-track.flac", "lead-vocal.flac")
+
+
 def local_split(source, directory):
-    names = ("backing-track.flac", "lead-vocal.flac")
+    names = STEMS
     duration = audio_duration(source)
 
     def validate(folder):

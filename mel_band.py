@@ -52,11 +52,14 @@ def separate(directory):
             # Skip the upstream registry and use only the verified local pair.
             return WEIGHTS, "MDXC", NAME, str(MODELS / WEIGHTS), str(MODELS / CONFIG)
 
+    if not torch.cuda.is_available():
+        raise ValueError("CUDA unavailable")
     verify()
-    torch.set_num_threads(min(4, torch.get_num_threads()))
     separator = KaraokeSeparator(model_file_dir=str(MODELS), output_dir=str(directory),
-                                 output_format="FLAC", use_autocast=torch.cuda.is_available(),
+                                 output_format="FLAC", use_autocast=True,
                                  log_level=logging.WARNING)
+    if separator.torch_device.type != "cuda":
+        raise ValueError("Mel-Band requires a CUDA device")
     separator.load_model(model_filename=WEIGHTS)
     separator.separate(str(directory / "input.flac"),
                        custom_output_names={"Instrumental": "backing-track", "Vocals": "lead-vocal"})

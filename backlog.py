@@ -170,6 +170,7 @@ def next_track(db, now):
                  WHERE p.comment=r.comment AND p.id!=r.id)) AS bulk
         FROM requests r JOIN served USING(author)
         JOIN tracks t ON t.request=r.id WHERE r.phase='ready' AND t.result IS NULL
+        AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='gpu:'||t.video)
         AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='wait:'||t.video
                          AND CAST(s.value AS INTEGER)>?))
         SELECT *,max(bulk) OVER () AS bulk_waiting FROM ready
@@ -207,6 +208,8 @@ def cancel(db, request, track, protected):
             return None
         db.executemany("UPDATE tracks SET result='cancelled',reason='cancelled by operator' WHERE id=?",
                        [(i,) for i in removed])
+        db.execute("""DELETE FROM settings WHERE key LIKE 'gpu:%' AND NOT EXISTS (
+            SELECT 1 FROM tracks WHERE result IS NULL AND 'gpu:'||video=settings.key)""")
         if len(removed) == len(candidates) or row["phase"] == "collect":
             db.execute("UPDATE requests SET phase='cancelled',token='' WHERE id=?", (request,))
         return len(removed)

@@ -4,6 +4,7 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
+Environment=KTV_GPU_REMOTE=1
 Type=oneshot
 WorkingDirectory=%h/ktv-maker
 Environment=PATH=%h/ktv-maker/.venv/bin:/usr/local/bin:/usr/bin:/bin

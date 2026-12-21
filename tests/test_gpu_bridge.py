@@ -1,0 +1,70 @@
+from io import BytesIO
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import backlog
+import batch
+import gpu_bridge as gpu
+import mel_band
+
+
+class BridgeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.db = backlog.open_db(self.root, "test")
+        self.addCleanup(self.db.close)
+        self.source = self.root / "sources" / "aaaaaaaaaaa.m4a"
+        self.source.parent.mkdir()
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                        "sine=duration=0.5", self.source], check=True)
+        self.digest = gpu.file_digest(self.source).hex()
+        with self.db:
+            self.db.execute("INSERT INTO requests(id,author,phase) VALUES(1,'me','ready')")
+            for video in ("aaaaaaaaaaa", "bbbbbbbbbbb"):
+                self.db.execute("INSERT INTO tracks(request,video) VALUES(1,?)", (video,))
+            backlog.put(self.db, "gpu:aaaaaaaaaaa", self.digest)
+
+    def exchange(self, data):
+        gpu.serve(self.db, BytesIO(data), BytesIO(), self.root)
+
+    @patch.dict(os.environ, KTV_GPU_REMOTE="1")
+    def test_disconnect_and_resume(self):
+        args = SimpleNamespace(stem_provider="mel-band")
+        with patch.object(batch, "JOBS", self.root / "playlist-jobs"):
+            with self.assertRaises(batch.GpuPending):
+                batch.split_track(self.source, args, True)
+            stem = self.root / "test.flac"
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", self.source, stem], check=True)
+            packet = BytesIO()
+            gpu.send(packet, stem)
+            pair = packet.getvalue() * 2
+            with self.assertRaises(ValueError):
+                self.exchange(pair[:-10])
+            self.assertEqual(backlog.next_track(self.db, 0)["video"], "bbbbbbbbbbb")
+            self.exchange(pair)
+            self.assertIsNone(backlog.get(self.db, "gpu:aaaaaaaaaaa"))
+            self.assertTrue(batch.split_track(self.source, args, True).exists())
+            with self.db:
+                backlog.put(self.db, "gpu:aaaaaaaaaaa", self.digest)
+            self.exchange(b"")
+            self.assertIsNone(backlog.get(self.db, "gpu:aaaaaaaaaaa"))
+
+    def test_cancel(self):
+        self.assertEqual(backlog.cancel(self.db, 1, None, lambda video: False), 2)
+        self.assertIsNone(backlog.get(self.db, "gpu:aaaaaaaaaaa"))
+        self.exchange(b"")
+        self.assertFalse((self.root / "stems").exists())
+
+    def test_cpu_refused(self):
+        torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
+        with patch.dict(sys.modules, {"torch": torch, "audio_separator.separator": SimpleNamespace(Separator=object)}):
+            with self.assertRaisesRegex(ValueError, "CUDA"):
+                mel_band.separate(self.root)

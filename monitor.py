@@ -215,6 +215,7 @@ def snapshot():
         remaining = meter.remaining()
         usage = meter.breakdown()
         pause = db.execute("SELECT value FROM settings WHERE key='channel_pause'").fetchone()
+        gpu = {key[4:] for key, in db.execute("SELECT key FROM settings WHERE key LIKE 'gpu:%'")}
         waits = {key[5:]: int(value) for key, value in db.execute(
             "SELECT key,value FROM settings WHERE key LIKE 'wait:%'")}
         collecting = db.execute("SELECT count(*) FROM requests WHERE phase='collect'").fetchone()[0]
@@ -269,7 +270,7 @@ def snapshot():
                 status = "YouTube"
             elif live != "0" and history.get("current") == [live, v]:
                 status = "Processing"
-            elif run.get("outcome") == "Deferred":
+            elif v not in gpu and run.get("outcome") == "Deferred":
                 status = "Deferred"
         url = receipt.get("url") or row["url"]
         queued = stamp["queued"] if stamp else None
@@ -284,7 +285,7 @@ def snapshot():
                         id=v, title=receipt.get("title") or run.get("title") or titles.get(v) or v,
                         status=status, retry=bool(row["retry"]), automatic_retry=bool(row["repair_parent"]),
                         reason=row["reason"], past=[], failures=[failure] if row["result"] == "failed" else [],
-                        comments=links, retry_at=waits.get(v), url=url, flagged=bool(row["flagged"]),
+                        comments=links, gpu_pending=v in gpu and not row["result"], retry_at=waits.get(v), url=url, flagged=bool(row["flagged"]),
                         runs=runs, fix=fixes.get(v), listed=v in failed, attempt=row["id"])
     for v in failed - songs.keys():
         if re.fullmatch(ID, v):

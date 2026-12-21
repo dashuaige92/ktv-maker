@@ -94,16 +94,19 @@ For songs with Mandarin lines, download the [MMS forced-alignment checkpoint](ht
 
 ## Split a backing track
 
-Mel-Band Roformer Karaoke (aufr33/viperx 10.1956) is the default for new splits. It keeps harmonies in the backing mix and saves the lead for alignment. Install the isolated runtime once. The comparison PC already has a usable runtime in work/listen. For a fresh Linux CPU installation use Python 3.12, libsamplerate0, libsndfile1, FFmpeg, Python development headers and a C compiler.
+Mel-Band Roformer Karaoke (aufr33/viperx 10.1956) is the default for new splits. It keeps harmonies in the backing mix and saves the lead for alignment. Inference requires CUDA. The comparison PC already has a usable runtime in work/listen. For a fresh Windows GPU setup with FFmpeg on PATH use the following commands.
 
-~~~sh
-python3 -m venv work/mel-band/env
-work/mel-band/env/bin/python -m pip install 'audioread==3.1.0' 'torch==2.8.0' 'torchvision==0.23.0' 'audio-separator[cpu]==0.49.1'
-python3 mel_band.py --install
-python3 split.py work/sources/o71vyLnNtBo.m4a
+~~~powershell
+py -3.12 -m venv work/mel-band/env
+work/mel-band/env/Scripts/python.exe -m pip install torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+work/mel-band/env/Scripts/python.exe -m pip install audioread==3.1.0 audio-separator[gpu]==0.49.1
+python mel_band.py --install
+python split.py work/sources/o71vyLnNtBo.m4a
 ~~~
 
-On Windows use Scripts/python.exe inside the environment in place of bin/python. The installer downloads and verifies the checkpoint and YAML. Inference uses CUDA when available and otherwise CPU. Use the printed backing path with `ktv.py --audio`. Mel-Band caches both FLACs separately from paid jobs. A local failure never submits audio to a paid service.
+The installer downloads and verifies the checkpoint and YAML. Use the printed backing path with `ktv.py --audio`. Mel-Band caches both FLACs separately from paid jobs. A local failure never submits audio to a paid service.
+
+The Oracle worker uses KTV_GPU_REMOTE=1. It downloads audio and skips the pending song until the PC returns both FLAC files. Only the PC needs weights. Provision a dedicated key ~/.ssh/ktv-gpu whose public key on Oracle is prefixed with `restrict,command="cd /home/ubuntu/ktv-maker && .venv/bin/python gpu_bridge.py serve"`. Verify the Oracle host key in ~/.ssh/ktv-oracle.pending. Run `.venv/Scripts/python.exe gpu_bridge.py ubuntu@HOST` on the PC with FFmpeg on PATH. This client holds an outbound SSH connection and retries after disconnection. Stop with Ctrl+C. Check work/gpu-client.log for errors. Keep playlist scheduling on Oracle.
 
 For LALAL.AI set `LALAL_LICENSE_KEY` in the environment or Git-ignored `.env.local`. Select a provider in descending priority with `--stem-provider lalal` on split.py or batch.py, `"stem_provider": "lalal"` inside a song's options, or `KTV_STEM_PROVIDER=lalal` in the environment (Oracle uses work/secrets/worker.env). Use `mel-band` to select the local model explicitly. For catalogue migrations using existing paid stems, select `lalal` in the manifest options.
 

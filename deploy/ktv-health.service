@@ -2,6 +2,7 @@
 Description=Check KTV worker health independently
 
 [Service]
+Environment=KTV_GPU_REMOTE=1
 Type=oneshot
 WorkingDirectory=%h/ktv-maker
 EnvironmentFile=-%h/ktv-maker/work/secrets/worker.env

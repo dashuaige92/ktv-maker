@@ -4,7 +4,7 @@ Use one fresh conversation per milestone. Read only the relevant README sections
 
 ## Stem selection (#58)
 
-Mel-Band Karaoke 10.1956 is the new split default. Oracle has work/mel-band/env and verified weights. Hold CPU rollout. Three windows on two Neoverse-N1 cores took 195 seconds at a 2-second stride (~2h09 for four minutes). Production remains on LALAL.AI pending a faster execution path. The Windows comparison runtime in work/listen is reused when work/mel-band is absent. Paid jobs retain their own cache. Use stem_provider in song options or KTV_STEM_PROVIDER for the worker. Existing retry deadlines and uploaded videos are unchanged.
+#58 and #59 are local only. Production remains on LALAL.AI. Oracle CPU inference was rejected and the benchmark runtime removed. Mel-Band Karaoke requires CUDA on the PC (work/listen). Oracle downloads and queues missing stems via gpu:VIDEO settings. See README for the restricted SSH client and explicit LALAL override. No Windows playlist scheduler. Isolated SSH test took 79 seconds including both transfers for 239 seconds of music. Test directory removed. Deployment, client startup and release of the 11 songs remain on hold.
 
 ## Start here
 

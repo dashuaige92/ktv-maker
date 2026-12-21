@@ -21,6 +21,8 @@ from google.oauth2.credentials import Credentials
 from requests import RequestException
 
 import backlog as b
+import os
+import split
 import batch
 import housekeeping
 from lookup import youtube_id
@@ -402,6 +404,11 @@ def process_backlog(session, config, options, db, meter):
                 meter.charge(1, "Upload channel checks")
                 try:
                     record = batch.process(video, args, options.get(video, {}), job)
+                except batch.GpuPending as pending:
+                    with db:
+                        b.put(db, "gpu:" + video, str(pending))
+                    LOG.info("Waiting for PC GPU for %s", video)
+                    continue
                 except batch.TrackTooLong:
                     b.finish(db, item, "too_long", "the source video exceeds the 10-minute limit")
                     continue
@@ -463,6 +470,13 @@ def run_cycle(session, config, options, mode="both"):
             if b.get(db, "quota_stop") == meter.day():
                 LOG.warning("YouTube project quota exhausted, waiting for Pacific midnight")
                 return
+            if mode != "intake":
+                with db:
+                    for key, in db.execute("SELECT key FROM settings WHERE key LIKE 'gpu:%'").fetchall():
+                        provider = options.get(key[4:], {}).get("stem_provider")
+                        if (os.getenv("KTV_GPU_REMOTE") != "1"
+                                or split.provider_name(provider) != "mel-band"):
+                            db.execute("DELETE FROM settings WHERE key=?", (key,))
             if mode == "process" and b.next_track(db, int(time.time())) is None:
                 from catalogue import run_one
                 run_one(config, db, meter, session)

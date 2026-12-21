@@ -79,7 +79,8 @@ def session_checks():
     try:
         if split.provider_name() == "lalal":
             split.license_key()
-        elif not mel_band.PYTHON.is_file() or not all((mel_band.MODELS / f).is_file() for f in mel_band.FILES):
+        elif os.getenv("KTV_GPU_REMOTE") != "1" and (
+                not mel_band.PYTHON.is_file() or not all((mel_band.MODELS / f).is_file() for f in mel_band.FILES)):
             issues.add("Mel-Band runtime or weights missing")
     except ValueError as error:
         issues.add(str(error))
