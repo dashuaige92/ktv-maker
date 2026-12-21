@@ -2,6 +2,10 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Stem selection (#58)
+
+Mel-Band Karaoke 10.1956 is the new split default. Oracle has work/mel-band/env and verified weights. Hold CPU rollout. Three windows on two Neoverse-N1 cores took 195 seconds at a 2-second stride (~2h09 for four minutes). Production remains on LALAL.AI pending a faster execution path. The Windows comparison runtime in work/listen is reused when work/mel-band is absent. Paid jobs retain their own cache. Use stem_provider in song options or KTV_STEM_PROVIDER for the worker. Existing retry deadlines and uploaded videos are unchanged.
+
 ## Start here
 
 - Check `git status -sb` and the current issue. On the maintainer PC from the repo root, run `./work/oracle.ps1` in PowerShell 7 for a read-only summary. This local helper is deliberately ignored. Elsewhere use `./deploy/status.ps1 -Server user@host` with the appropriate identity and pinned host file.

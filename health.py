@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import time
 
+import mel_band
+import split
 from upload import TOKEN_FILE, save_json
 
 ROOT = Path(__file__).resolve().parent
@@ -74,8 +76,13 @@ def session_checks():
     issues = set()
     if not TOKEN_FILE.is_file():
         issues.add("channel credentials missing")
-    if not (os.environ.get("LALAL_LICENSE_KEY") or (ROOT / ".env.local").is_file()):
-        issues.add("stem credentials missing")
+    try:
+        if split.provider_name() == "lalal":
+            split.license_key()
+        elif not mel_band.PYTHON.is_file() or not all((mel_band.MODELS / f).is_file() for f in mel_band.FILES):
+            issues.add("Mel-Band runtime or weights missing")
+    except ValueError as error:
+        issues.add(str(error))
     session = os.environ.get("KTV_YOUTUBE_COOKIES")
     if not session or not Path(session).is_file():
         issues.add("download session missing")

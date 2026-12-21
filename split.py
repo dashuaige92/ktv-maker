@@ -1,4 +1,4 @@
-"""Extract a backing track through LALAL.AI and reuse completed splits."""
+"""Extract a backing track with Mel-Band or LALAL.AI and reuse completed splits."""
 
 import argparse
 import json
@@ -7,11 +7,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import time
+from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
+import mel_band
 from ktv import audio_duration, file_digest
 
 
@@ -141,10 +143,51 @@ def split(source: Path, directory: Path, retry_failed: bool, keep_lead: bool = F
     raise ValueError("The split is still processing. Rerun to resume polling the saved task.")
 
 
+PROVIDERS = {"mel-band": "mel-band-karaoke-10.1956-flac", "lalal": "lead-back-auto-flac"}
+
+
+def provider_name(value=None):
+    name = os.environ.get("KTV_STEM_PROVIDER", "mel-band") if value is None else value
+    if name not in PROVIDERS:
+        raise ValueError("Choose mel-band or lalal for the stem provider")
+    return name
+
+
+def local_split(source, directory):
+    names = ("backing-track.flac", "lead-vocal.flac")
+    duration = audio_duration(source)
+
+    def validate(folder):
+        for name in names:
+            if abs(audio_duration(folder / name) - duration) > 1:
+                raise ValueError(f"Mel-Band {name} duration differs from the source")
+
+    if all((directory / name).is_file() for name in names):
+        validate(directory)
+    else:
+        if not mel_band.PYTHON.is_file():
+            raise ValueError("Mel-Band runtime missing. Follow the stem setup in README.md")
+        with TemporaryDirectory(dir=directory) as tmp:
+            folder = Path(tmp)
+            subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", source, "-vn",
+                            "-ar", "44100", "-ac", "2", folder / "input.flac"], check=True)
+            result = subprocess.run([mel_band.PYTHON, mel_band.__file__, folder],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            if result.returncode:
+                lines = result.stderr.decode(errors="replace").strip().splitlines()
+                reason = lines[-1] if lines else f"exit {result.returncode}"
+                raise ValueError(f"Mel-Band inference failed: {reason}")
+            validate(folder)
+            for name in names:
+                (folder / name).replace(directory / name)
+    return directory / names[0]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--work-dir", default=Path("work/stems"), type=Path)
+    parser.add_argument("--stem-provider", choices=PROVIDERS)
     parser.add_argument("--retry-failed", action="store_true")
     parser.add_argument("--keep-lead", action="store_true", help="Save the lead vocal for lyric alignment")
     args = parser.parse_args()
@@ -153,7 +196,8 @@ def main() -> None:
         if not source.suffix.isascii() or not source.suffix[1:].isalnum():
             raise ValueError("Use an audio file with a standard filename extension")
         fingerprint = file_digest(source).hex()
-        directory = args.work_dir.resolve() / f"{fingerprint}-lead-back-auto-flac"
+        provider = provider_name(args.stem_provider)
+        directory = args.work_dir.resolve() / f"{fingerprint}-{PROVIDERS[provider]}"
         directory.mkdir(parents=True, exist_ok=True)
         # An OS lock is released automatically when the process exits.
         with (directory / "job.lock").open("a+b") as lock:
@@ -165,7 +209,10 @@ def main() -> None:
                 import fcntl
 
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            print(split(source, directory, args.retry_failed, args.keep_lead))
+            if provider == "mel-band":
+                print(local_split(source, directory))
+            else:
+                print(split(source, directory, args.retry_failed, args.keep_lead))
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Split failed: {error}\n")
 

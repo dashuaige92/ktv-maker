@@ -94,13 +94,20 @@ For songs with Mandarin lines, download the [MMS forced-alignment checkpoint](ht
 
 ## Split a backing track
 
-Set `LALAL_LICENSE_KEY` in the environment or the Git-ignored `.env.local` file. Use the activation key from your LALAL.AI profile.
+Mel-Band Roformer Karaoke (aufr33/viperx 10.1956) is the default for new splits. It keeps harmonies in the backing mix and saves the lead for alignment. Install the isolated runtime once. The comparison PC already has a usable runtime in work/listen. For a fresh Linux CPU installation use Python 3.12, libsamplerate0, libsndfile1, FFmpeg, Python development headers and a C compiler.
 
-```powershell
-python split.py work/sources/o71vyLnNtBo.m4a
-```
+~~~sh
+python3 -m venv work/mel-band/env
+work/mel-band/env/bin/python -m pip install 'audioread==3.1.0' 'torch==2.8.0' 'torchvision==0.23.0' 'audio-separator[cpu]==0.49.1'
+python3 mel_band.py --install
+python3 split.py work/sources/o71vyLnNtBo.m4a
+~~~
 
-The command requests LALAL.AI's lead/backing vocal split and saves its combined accompaniment and backing vocals (`mix_no_lead`) as FLAC. Use the printed path with `ktv.py --audio`. Add `--keep-lead` to save `lead-vocal.flac` for alignment from the same split. A rerun reuses the finished mix or resumes polling or downloading from the saved job. Use `--retry-failed` after the provider reports a failed or cancelled task.
+On Windows use Scripts/python.exe inside the environment in place of bin/python. The installer downloads and verifies the checkpoint and YAML. Inference uses CUDA when available and otherwise CPU. Use the printed backing path with `ktv.py --audio`. Mel-Band caches both FLACs separately from paid jobs. A local failure never submits audio to a paid service.
+
+For LALAL.AI set `LALAL_LICENSE_KEY` in the environment or Git-ignored `.env.local`. Select a provider in descending priority with `--stem-provider lalal` on split.py or batch.py, `"stem_provider": "lalal"` inside a song's options, or `KTV_STEM_PROVIDER=lalal` in the environment (Oracle uses work/secrets/worker.env). Use `mel-band` to select the local model explicitly. For catalogue migrations using existing paid stems, select `lalal` in the manifest options.
+
+LALAL.AI retains the original lead/backing preset, cache and resumable job IDs. Add `--keep-lead` to split.py for alignment. Use `--retry-failed` after a failed or cancelled paid task.
 
 ## Upload to YouTube
 
@@ -128,7 +135,7 @@ The comment receipt lives in `work/playlist-jobs/lyric-comments/CHANNEL-VIDEO.js
 
 ## Run a song or playlist from PowerShell
 
-From the project folder, use Python 3.10+ and put FFmpeg and FFprobe on PATH. Configure the LALAL.AI key as described above. Set up YouTube OAuth if you want to upload.
+From the project folder, use Python 3.10+ and put FFmpeg and FFprobe on PATH. Set up the stem provider as described above. Set up YouTube OAuth if you want to upload.
 
 ```powershell
 python -m venv .venv
@@ -244,7 +251,7 @@ environment uses PyAV 17.1.0 because PyAV 19 rejects its metadata_errors argumen
 
 Use a persistent Linux VM with Python, FFmpeg with libass, and disk for models, cached audio and receipts. Place the checkout at `~/ktv-maker`, create a native Linux `.venv`, and install the dependencies and models documented above. Test the model packages on the VM's architecture before cutover.
 
-Transfer the configuration, song overrides, OAuth and LALAL.AI credentials, upload receipts, and playlist job state privately. Keep credentials readable only by the worker account. Preserve the Windows worker until the Linux runtime is ready, then stop the Windows task before copying the final state and starting the Linux worker. Run one cycle with `.venv/bin/python -X utf8 -u playlist_worker.py --config work/playlist-worker.json`.
+Transfer the configuration, song overrides, OAuth and optional LALAL.AI credentials, upload receipts, and playlist job state privately. Keep credentials readable only by the worker account. Preserve the Windows worker until the Linux runtime is ready, then stop the Windows task before copying the final state and starting the Linux worker. Run one cycle with `.venv/bin/python -X utf8 -u playlist_worker.py --config work/playlist-worker.json`.
 
 Install the provided user units and enable lingering for the worker account to run without SSH sessions.
 
@@ -271,7 +278,7 @@ removes the corresponding entry from Failed. An unsuccessful retry stays in Fail
 | Stage | Planned behavior |
 | --- | --- |
 | Intake | Accept a YouTube or YouTube Music song or playlist link. Normalize songs to video IDs, expand playlists with yt-dlp, and cache audio by source video ID. Keep the source link and version metadata. Allow a local audio attachment for the identified recording. |
-| Stems | Submit audio to [LALAL.AI](https://www.lalal.ai/api/v1/docs/), persist its file and task IDs, and resume polling or downloading after a restart. Cache completed backing tracks by audio digest and separation settings. Surface ambiguous submissions for review before resubmitting. Allow local backing tracks to enter at this stage. |
+| Stems | Run Mel-Band Karaoke locally by default. Only on explicit selection submit audio to [LALAL.AI](https://www.lalal.ai/api/v1/docs/), persist its file and task IDs, and resume polling or downloading after a restart. Cache completed backing tracks by audio digest and separation settings. Surface ambiguous submissions for review before resubmitting. Allow local backing tracks to enter at this stage. |
 | Lyrics | Search a provider with suitable reuse terms, then verify the version and timing granularity. Offer LRC attachment and a timing correction step when lyrics are missing, line-timed, or mismatched. Keep the selected rendition and normalized cues with the job. |
 | Render | Use [FFmpeg and libass](https://ffmpeg.org/ffmpeg-filters.html#ass) to generate a short preview before full export. Use the reference clip to define layout, lyric lead-in, sweep, typography, and whether furigana or pinyin is needed. Evaluate a custom compositor or Resolve integration if the agreed style needs effects the ASS renderer cannot express. |
 | Upload | Opt in to [YouTube OAuth uploads](https://developers.google.com/youtube/v3/guides/auth/installed-apps) by supplying a channel. New uploads default to public. The batch saves the resumable upload session and completed video ID for retries. |

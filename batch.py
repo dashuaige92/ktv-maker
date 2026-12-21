@@ -1,6 +1,7 @@
 """Run the KTV stages for a YouTube song or playlist."""
 
 import argparse
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -13,6 +14,7 @@ from urllib.error import HTTPError
 from filelock import FileLock
 
 import lyric_comment
+import split
 from artwork import source_cover
 from ktv import INLINE, KANA, audio_duration, file_digest, parse_lrc
 from lookup import music_video_credits, credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args
@@ -105,6 +107,8 @@ def background_options(video_id, title, artist, override, job):
 
 def split_track(audio, args, keep_lead):
     options = ["--keep-lead"] if keep_lead else []
+    if getattr(args, "stem_provider", None):
+        options.extend(["--stem-provider", args.stem_provider])
     if args.retry_failed_splits:
         options.append("--retry-failed")
     return Path(run(ROOT / "split.py", audio, *options).splitlines()[-1])
@@ -571,6 +575,8 @@ def process(video_id, args, override, job):
         if not (args.replace_upload or preserve):
             return previous
 
+    args = copy.copy(args)
+    args.stem_provider = split.provider_name(getattr(args, "stem_provider", None) or override.get("stem_provider"))
     (job / "sweep-review.json").unlink(missing_ok=True)
     print(f"{video_id}: checking audio and lyrics", flush=True)
     print(f"KTV_STAGE {video_id} Source", flush=True)
@@ -665,6 +671,7 @@ def main():
     parser.add_argument("--nextfire", type=Path, help="Local NextFire model directory")
     parser.add_argument("--whisper-model", type=Path, help="Local Faster Whisper model directory")
     parser.add_argument("--chinese-model", type=Path, help="Local MMS_FA checkpoint")
+    parser.add_argument("--stem-provider", choices=split.PROVIDERS)
     parser.add_argument("--retry-failed-splits", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--reupload", action="store_true",

@@ -10,6 +10,7 @@ from filelock import FileLock
 import backlog
 import batch
 import housekeeping
+import split
 from ktv import file_digest
 from upload import DAILY_UPLOAD_LIMIT, recent_uploads, save_json, owned_video
 
@@ -55,7 +56,8 @@ def run_one(config, db, meter, session):
                     if len(live["snippet"]["title"] + " (deprecated)") > 100:
                         raise ValueError("Previous title would exceed 100 characters")
                     audio = batch.SOURCES / (video + ".m4a")
-                    stems = batch.JOBS.parent / "stems" / (file_digest(audio).hex()+"-lead-back-auto-flac")
+                    provider = split.provider_name(entry["options"].get("stem_provider"))
+                    stems = batch.JOBS.parent / "stems" / f"{file_digest(audio).hex()}-{split.PROVIDERS[provider]}"
                     for name in ("backing-track.flac", "lead-vocal.flac"):
                         if not (stems / name).is_file():
                             raise ValueError("Required cached audio missing")
