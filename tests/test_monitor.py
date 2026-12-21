@@ -33,6 +33,39 @@ class MonitorTests(unittest.TestCase):
         self.assertIn("HTTP 400", deferred["detail"])
         self.assertNotIn("private-data", json.dumps(log))
 
+    def test_live_wait_supersedes_deferred_history(self):
+        video = "abcdefghijk"
+        history = {"runs": {video: [{"outcome": "Deferred", "start": 1, "end": 2}]},
+                   "current": ["7", video]}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "playlist-worker.json").write_text('{"channel": "test"}')
+            with closing(backlog.open_db(root, "test")) as db, patch.multiple(
+                monitor, ROOT=root, JOBS=root, UPLOADS=root
+            ), patch.object(monitor, "journal", return_value=history), patch.object(
+                monitor.subprocess, "check_output", return_value="7"
+            ):
+                backlog.submit(db, "top.reply", "top", "author", video)
+                backlog.page(db, db.execute("SELECT * FROM requests").fetchone(), [video])
+
+                def check(status, gpu=False, deadline=None):
+                    db.commit()
+                    song = monitor.snapshot()["songs"][0]
+                    self.assertEqual((song["status"], song["gpu_pending"], song["retry_at"]),
+                                     (status, gpu, deadline))
+                    self.assertEqual(song["runs"][-1]["outcome"], "Deferred")
+
+                backlog.put(db, "wait:" + video, "4102444800")
+                check("Deferred", deadline=4102444800)
+                backlog.put(db, "wait:" + video, "1")
+                check("Queued")
+                db.execute("DELETE FROM settings WHERE key=?", ("wait:" + video,))
+                backlog.put(db, "gpu:" + video, "source")
+                check("Queued", gpu=True)
+                db.execute("DELETE FROM settings WHERE key=?", ("gpu:" + video,))
+                check("Queued")
+                check("Queued")
+
     def test_each_failed_automatic_retry_reaches_supervisor_once(self):
         video = "abcdefghijk"
         channel = "test"

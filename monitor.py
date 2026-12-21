@@ -211,6 +211,7 @@ def snapshot():
                                FROM tracks t JOIN requests r ON t.request=r.id
                                WHERE t.result IS NOT 'cancelled' ORDER BY t.id DESC"""))
         pending = waiting(db, channel)
+        busy = get(db, "processing_track")
         meter = Meter(db, config.get("daily_units", 8500))
         remaining = meter.remaining()
         usage = meter.breakdown()
@@ -236,6 +237,7 @@ def snapshot():
     retries = {row["repair_parent"]: row["id"] for row in rows if row["repair_parent"]}
     live = subprocess.check_output(["systemctl", "--user", "show", "ktv-worker.service",
                                     "-p", "MainPID", "--value"], text=True).strip()
+    now = time.time()
     for row in rows:
         v = row["video"]
         if not re.fullmatch(ID, v):
@@ -268,9 +270,10 @@ def snapshot():
         if not row["result"]:
             if receipt.get("url"):
                 status = "YouTube"
-            elif live != "0" and history.get("current") == [live, v]:
+            elif (v not in gpu and busy == str(row["id"]) and live != "0"
+                  and history.get("current") == [live, v]):
                 status = "Processing"
-            elif v not in gpu and run.get("outcome") == "Deferred":
+            elif v not in gpu and waits.get(v, 0) > now:
                 status = "Deferred"
         url = receipt.get("url") or row["url"]
         queued = stamp["queued"] if stamp else None
@@ -285,13 +288,15 @@ def snapshot():
                         id=v, title=receipt.get("title") or run.get("title") or titles.get(v) or v,
                         status=status, retry=bool(row["retry"]), automatic_retry=bool(row["repair_parent"]),
                         reason=row["reason"], past=[], failures=[failure] if row["result"] == "failed" else [],
-                        comments=links, gpu_pending=v in gpu and not row["result"], retry_at=waits.get(v), url=url, flagged=bool(row["flagged"]),
+                        comments=links, gpu_pending=v in gpu and status == "Queued",
+                        retry_at=waits.get(v) if status in ("Deferred", "YouTube") else None,
+                        url=url, flagged=bool(row["flagged"]),
                         runs=runs, fix=fixes.get(v), listed=v in failed, attempt=row["id"])
     for v in failed - songs.keys():
         if re.fullmatch(ID, v):
             songs[v] = dict(id=v, title=titles.get(v, v), status="Failed", listed=True,
                             runs=[], past=[], reason="Playlist entry only")
-    return dict(at=time.time(), pending=pending, health=health.get("checked_at", 0), alerts=list(health.get("active", {})),
+    return dict(at=now, pending=pending, health=health.get("checked_at", 0), alerts=list(health.get("active", {})),
                 free=health.get("free_gib"), songs=list(songs.values()), collecting=collecting,
                 upload_limit=DAILY_UPLOAD_LIMIT, channel_pause=int(pause[0]) if pause else 0,
                 uploads=recent_uploads(channel), units=remaining, limit=meter.limit, usage=usage, failed=len(failed),
