@@ -4,7 +4,7 @@ Use one fresh conversation per milestone. Read only the relevant README sections
 
 ## Stem selection (#58)
 
-#58 and #59 are local only. Production remains on LALAL.AI. Oracle CPU inference was rejected and the benchmark runtime removed. Mel-Band Karaoke requires CUDA on the PC (work/listen). Oracle downloads and queues missing stems via gpu:VIDEO settings. See README for the restricted SSH client and explicit LALAL override. No Windows playlist scheduler. Isolated SSH test took 79 seconds including both transfers for 239 seconds of music. Test directory removed. Deployment, client startup and release of the 11 songs remain on hold.
+The default is Mel-Band via the Windows GPU client (#58, #59). Oracle CPU inference was rejected and the benchmark runtime removed. Mel-Band Karaoke requires CUDA on the PC (work/listen). Oracle downloads and queues missing stems via gpu:VIDEO settings. See README for the restricted SSH client and explicit LALAL override. No Windows playlist scheduler. Isolated SSH test took 79 seconds including both transfers for 239 seconds of music. Test directory removed. The KTV GPU shortcut in the user Startup folder runs .venv/Scripts/pythonw.exe gpu_bridge.py at sign-in. Check work/gpu-client.log and the forced command for the dedicated ktv-gpu SSH key when troubleshooting.
 
 ## Start here
 
