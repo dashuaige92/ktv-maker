@@ -63,6 +63,17 @@ class BridgeTests(unittest.TestCase):
         self.exchange(b"")
         self.assertFalse((self.root / "stems").exists())
 
+    @patch("gpu_bridge.client")
+    def test_quit_after_exchange(self, client):
+        stop = gpu.threading.Event()
+        def finish(command):
+            stop.set()
+            return True
+        client.side_effect = finish
+        with patch.object(gpu, "WORK", self.root):
+            gpu.listen("test", stop)
+        client.assert_called_once()
+
     def test_cpu_refused(self):
         torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
         with patch.dict(sys.modules, {"torch": torch, "audio_separator.separator": SimpleNamespace(Separator=object)}):

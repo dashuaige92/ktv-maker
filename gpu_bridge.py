@@ -10,6 +10,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
+import threading
 
 from filelock import FileLock
 import split
@@ -120,20 +121,27 @@ def client(command):
                 proc.kill()
 
 
-def listen(host):
+def listen(host, stop=None):
+    stop = stop or threading.Event()
+    failed = False
     ssh = Path.home() / ".ssh"
     command = ["ssh.exe", "-T", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
                "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={ssh / 'ktv-oracle.pending'}",
                "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=15",
                "-i", ssh / "ktv-gpu", host, "serve"]
     with FileLock(str(WORK / "gpu-client.lock"), timeout=0):
-        while True:
+        while not stop.is_set():
             try:
-                if not client(command):
-                    time.sleep(3)
+                received = client(command)
+                if failed:
+                    logging.info("Connected")
+                    failed = False
+                if not received:
+                    stop.wait(3)
             except Exception:
                 logging.exception("GPU exchange failed")
-                time.sleep(45)
+                failed = True
+                stop.wait(45)
 
 
 if __name__ == "__main__":
