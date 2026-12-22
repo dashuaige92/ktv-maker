@@ -95,7 +95,7 @@ class TopicTests(unittest.TestCase):
         search.assert_called_with("Lake", "Cloud")
         verify.assert_called_once()
         lines.assert_called_with("湖", "雲", allow_romaji=False)
-        transcribe.assert_called_once_with(verse, job / "lead-vocal.flac", 90, "model", job, None)
+        transcribe.assert_called_once_with(verse, None, 90, "model", job, None)
         subtitles.assert_not_called()
         self.assertEqual(result[:2], ("Lake - Morning light -", "Cloud"))
         save.assert_called_once_with(job / "transcription-draft.lrc", transcribe.return_value)
@@ -209,13 +209,14 @@ class LocalizedSubtitleTests(unittest.TestCase):
         job = Path("fixture")
         args = SimpleNamespace(nextfire=None)
         timed = "[00:01.00]夜明けの舟を\n[00:04.00]小さな川に浮かべよう"
-        transcribe.side_effect = [None, timed]
-        with self.assertRaises(batch.LyricsNeeded):
+        transcribe.side_effect = [None, None, timed]
+        with (patch("batch.full_vocal_track", return_value=job / "full-vocal.flac"),
+              self.assertRaises(batch.LyricsNeeded)):
             batch.timed_lyrics("source", None, 90, args, {}, job)
         save.assert_not_called()
         result = batch.timed_lyrics("source", None, 90, args, {}, job)
         self.assertEqual(result[:2], ("Fune - Quiet River -", "Reed"))
-        transcribe.assert_called_with(verse, job / "lead-vocal.flac", 90, "model", job, None)
+        transcribe.assert_called_with(verse, None, 90, "model", job, None)
         save.assert_called_once_with(job / "transcription-draft.lrc", timed)
 
 class BilingualTitleTests(unittest.TestCase):

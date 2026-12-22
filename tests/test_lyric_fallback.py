@@ -14,6 +14,9 @@ class LyricFallbackTests(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.job = Path(directory.name)
+        self.audio = self.job / "original.m4a"
+        self.stem = self.job / "full-vocal.flac"
+        self.full_vocals = self.mock("full_vocal_track", self.stem)
         self.override = dict(title="Lake", artist="Cloud")
         self.plain = ["Row to the island", "Follow the moon", "Come home soon"]
         self.timed = "[00:01.00]Row to the island\n[00:05.00]Follow the moon"
@@ -32,7 +35,7 @@ class LyricFallbackTests(unittest.TestCase):
         return patcher.start()
 
     def lookup(self):
-        return batch.timed_lyrics("fixture", None, 90, SimpleNamespace(nextfire=None),
+        return batch.timed_lyrics("fixture", self.audio, 90, SimpleNamespace(nextfire=None),
                                   self.override, self.job)
 
     def test_cover_reference_is_aligned_to_submitted_audio_and_credited(self):
@@ -45,11 +48,11 @@ class LyricFallbackTests(unittest.TestCase):
         ]
         self.transcribe.return_value = self.timed
         attribution = {}
-        result = batch.timed_lyrics("fixture", None, 90, SimpleNamespace(nextfire=None),
+        result = batch.timed_lyrics("fixture", self.audio, 90, SimpleNamespace(nextfire=None),
                                     self.override, self.job, attribution=attribution)
         self.assertEqual(result[:2], (title, ""))
         self.utaten.assert_called_with("青い舟", None)
-        self.transcribe.assert_called_once_with(self.plain, self.job / "lead-vocal.flac",
+        self.transcribe.assert_called_once_with(self.plain, self.audio,
                                                 90, "model", self.job, None)
         self.assertEqual(attribution["cover_lyric_credit"], "Original Artist")
         self.subtitles.assert_not_called()
@@ -91,12 +94,13 @@ class LyricFallbackTests(unittest.TestCase):
         self.assertEqual(self.transcribe.call_args.args[0], ["The lake is still"])
         self.subtitles.assert_not_called()
 
-    def test_plain_after_rejected_utaten_reuses_split(self):
+    def test_plain_after_rejected_utaten_uses_mix(self):
         self.transcribe.side_effect = [None, self.timed]
         self.assertEqual(self.lookup()[2], self.job / "transcription-draft.lrc")
         self.assertEqual([call.args[0] for call in self.transcribe.call_args_list],
                          [["The lake is still"], self.plain])
-        self.split.assert_called_once()
+        self.split.assert_not_called()
+        self.full_vocals.assert_not_called()
         self.subtitles.assert_not_called()
 
     def test_rejected_page_advances_to_next_search_result(self):
@@ -125,8 +129,19 @@ class LyricFallbackTests(unittest.TestCase):
 
     def test_duplicate_plain_attempted_once_before_subtitles(self):
         self.assertEqual(self.lookup()[2], self.subtitles.return_value)
-        self.assertEqual(self.transcribe.call_count, 2)
+        self.assertEqual([call.args[1] for call in self.transcribe.call_args_list],
+                         [self.audio, self.audio, self.stem, self.stem])
         self.subtitles.assert_called_once()
+
+    def test_full_vocals_retried_in_reference_order_after_mix_fails(self):
+        self.transcribe.side_effect = [None, None, None, self.timed]
+        self.assertEqual(self.lookup()[2], self.job / "transcription-draft.lrc")
+        self.assertEqual([call.args[:2] for call in self.transcribe.call_args_list],
+                         [(["The lake is still"], self.audio), (self.plain, self.audio),
+                          (["The lake is still"], self.stem), (self.plain, self.stem)])
+        self.full_vocals.assert_called_once_with(self.audio)
+        self.split.assert_not_called()
+        self.subtitles.assert_not_called()
 
     def test_no_model_or_subtitles(self):
         self.model.return_value = self.subtitles.return_value = None
@@ -146,7 +161,7 @@ class LyricFallbackTests(unittest.TestCase):
         words = [(start, start + 2, line) for start, line in zip((1, 5, 9), self.plain)]
         with patch("lyric_timing.transcript", return_value=words) as whisper:
             draft = self.lookup()[2]
-        whisper.assert_called_once_with(self.job / "lead-vocal.flac", "model", self.job, False)
+        whisper.assert_called_once_with(self.audio, "model", self.job, False)
         self.assertEqual(len(batch.parse_lrc(draft.read_text(encoding="utf-8"))), 3)
         self.utaten.assert_not_called()
         self.subtitles.assert_not_called()

@@ -57,6 +57,29 @@ class BridgeTests(unittest.TestCase):
             self.exchange(b"")
             self.assertIsNone(backlog.get(self.db, "gpu:aaaaaaaaaaa"))
 
+    @patch.dict(os.environ, KTV_GPU_REMOTE="1")
+    def test_full_vocal_disconnect_and_resume(self):
+        model = gpu.split.FULL_VOCAL_MODEL
+        with patch.object(batch, "JOBS", self.root / "playlist-jobs"):
+            with self.assertRaises(batch.GpuPending) as pending:
+                batch.full_vocal_track(self.source)
+            self.assertEqual(str(pending.exception), f"{model}:{self.digest}")
+            with self.db:
+                backlog.put(self.db, "gpu:aaaaaaaaaaa", str(pending.exception))
+            stem = self.root / "test.flac"
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", self.source, stem], check=True)
+            packet = BytesIO()
+            gpu.send(packet, stem)
+            with self.assertRaises(ValueError):
+                self.exchange(packet.getvalue()[:-10])
+            with self.assertRaises(batch.GpuPending):
+                batch.full_vocal_track(self.source)
+            reply = BytesIO()
+            gpu.serve(self.db, BytesIO(packet.getvalue()), reply, self.root)
+            self.assertEqual(reply.getvalue().splitlines()[0], f"{model} aaaaaaaaaaa".encode())
+            self.assertEqual(batch.full_vocal_track(self.source).read_bytes(), stem.read_bytes())
+            self.assertIsNone(backlog.get(self.db, "gpu:aaaaaaaaaaa"))
+
     def test_cancel(self):
         self.assertEqual(backlog.cancel(self.db, 1, None, lambda video: False), 2)
         self.assertIsNone(backlog.get(self.db, "gpu:aaaaaaaaaaa"))

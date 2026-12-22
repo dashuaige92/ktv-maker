@@ -108,6 +108,22 @@ The installer downloads and verifies the checkpoint and YAML. Use the printed ba
 
 The Oracle worker uses KTV_GPU_REMOTE=1. It downloads audio and skips the pending song until the PC returns both FLAC files. Only the PC needs weights. Provision a dedicated key ~/.ssh/ktv-gpu whose public key on Oracle is prefixed with `restrict,command="cd /home/ubuntu/ktv-maker && .venv/bin/python gpu_bridge.py serve"`. Verify the Oracle host key in ~/.ssh/ktv-oracle.pending. Run `.venv/Scripts/python.exe gpu_bridge.py ubuntu@HOST` on the PC with FFmpeg on PATH. This client holds an outbound SSH connection and retries after disconnection. Stop with Ctrl+C. Check work/gpu-client.log for errors. Keep playlist scheduling on Oracle.
 
+Untimed published lyrics first run through Whisper and eligible whole-song
+NextFire refinement on the original mix. When none of the lyric candidates
+align, the pipeline retries those same candidates with a full-vocal stem that
+includes harmonies. The separation runs on the Windows GPU when remote GPU
+mode is enabled. The resulting FLAC is cached by source digest and model
+version. The karaoke backing still comes from the selected backing provider.
+
+Before deploying a worker with this fallback, stop the Windows GPU client,
+update its code, provision the full-vocal model, and restart it. Put the
+Kimberley Jensen Mel-Band Roformer `MelBandRoformer.ckpt` and `config.yaml` in
+`work/mel-band/models/full-vocal/`. When using the existing `work/listen`
+runtime without `work/mel-band`, use `work/listen/models/full-vocal/`.
+The runtime verifies both files against the SHA-256 hashes in `mel_band.py`
+before loading them. The bridge still accepts pending backing/lead requests
+from the previous revision.
+
 For silent Windows startup install `pystray==0.19.5` in the project .venv. Put a KTV GPU shortcut in the current user's Startup folder targeting the full path to `.venv/Scripts/pythonw.exe` with the quoted absolute path to `gpu_tray.py` and `ubuntu@HOST` as arguments. Set Start in to the project folder. The waveform icon is green when idle, yellow during a song, and red on connection or processing errors. Double-click for the log or right-click to quit after the current exchange. An idle connection can take 90 seconds to close.
 
 For LALAL.AI set `LALAL_LICENSE_KEY` in the environment or Git-ignored `.env.local`. Select a provider in descending priority with `--stem-provider lalal` on split.py or batch.py, `"stem_provider": "lalal"` inside a song's options, or `KTV_STEM_PROVIDER=lalal` in the environment (Oracle uses work/secrets/worker.env). Use `mel-band` to select the local model explicitly. For catalogue migrations using existing paid stems, select `lalal` in the manifest options.

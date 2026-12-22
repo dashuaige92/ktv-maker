@@ -54,11 +54,17 @@ def serve(db, reader, writer, work=WORK):
         row = db.execute(PENDING + " ORDER BY s.rowid LIMIT 1").fetchone()
         if not row:
             return
-        key, digest = row
+        key, pending = row
         db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", row)
     video = key[4:]
     if not re.fullmatch(r"[\w-]{11}", video, re.ASCII):
         raise ValueError("Invalid video")
+    model, separator, digest = pending.partition(":")
+    if not separator:
+        model, digest = MODEL, pending
+    names = split.GPU_STEMS.get(model)
+    if not names or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("Invalid GPU request")
     source = work / "sources" / (video + ".m4a")
     if not source.exists() or file_digest(source).hex() != digest:
         with db:
@@ -66,14 +72,14 @@ def serve(db, reader, writer, work=WORK):
         return
     root = work / "stems"
     root.mkdir(exist_ok=True)
-    dest = root / f"{digest}-{MODEL}"
+    dest = root / f"{digest}-{model}"
     with TemporaryDirectory(dir=root) as tmp:
         folder = Path(tmp)
-        if not all((dest / name).is_file() for name in split.STEMS):
-            writer.write(f"{MODEL} {video}\n".encode())
+        if not all((dest / name).is_file() for name in names):
+            writer.write(f"{model} {video}\n".encode())
             send(writer, source)
             duration = audio_duration(source)
-            for name in split.STEMS:
+            for name in names:
                 path = folder / name
                 receive(reader, path)
                 with path.open("rb") as stem:
@@ -86,9 +92,9 @@ def serve(db, reader, writer, work=WORK):
             db.execute("BEGIN IMMEDIATE")
             if not db.execute(PENDING + " AND s.key=? AND s.value=?", row).fetchone():
                 return
-            if folder.joinpath(split.STEMS[0]).exists():
+            if folder.joinpath(names[0]).exists():
                 dest.mkdir(exist_ok=True)
-                for name in split.STEMS:
+                for name in names:
                     (folder / name).replace(dest / name)
             db.execute("DELETE FROM settings WHERE key=?", (key,))
 
@@ -100,15 +106,16 @@ def client(command):
             header = proc.stdout.readline(128)
             if header:
                 model, video = header.decode().split()
-                if model != MODEL:
+                names = split.GPU_STEMS.get(model)
+                if not names:
                     raise ValueError("Model version mismatch")
                 logging.info("Starting %s", video)
                 with TemporaryDirectory(dir=WORK) as tmp:
                     folder = Path(tmp)
                     source = folder / "source.m4a"
                     receive(proc.stdout, source)
-                    split.local_split(source, folder)
-                    for name in split.STEMS:
+                    split.local_split(source, folder, model=model)
+                    for name in names:
                         send(proc.stdin, folder / name)
             proc.stdin.close()
             if proc.wait(timeout=210):

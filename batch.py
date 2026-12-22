@@ -126,6 +126,20 @@ def split_track(audio, args, keep_lead):
     return Path(run(ROOT / "split.py", audio, *options).splitlines()[-1])
 
 
+def full_vocal_track(audio):
+    digest = file_digest(audio).hex()
+    model = split.FULL_VOCAL_MODEL
+    folder = JOBS.parent / "stems" / f"{digest}-{model}"
+    stem = folder / split.FULL_VOCAL_STEMS[0]
+    if not stem.is_file():
+        if os.getenv("KTV_GPU_REMOTE") == "1":
+            raise GpuPending(f"{model}:{digest}")
+        folder.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(folder / "job.lock")):
+            split.local_split(audio, folder, model=model)
+    return stem
+
+
 def whisper_model(args):
     configured = getattr(args, "whisper_model", None)
     if configured:
@@ -329,6 +343,24 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
             return None, ""
         return retime_lyrics(source, vocals(), duration, model, job)
 
+    def align_reference(reference, track, source):
+        label, text, credited, url, cover_reference = reference
+        print(f"{video_id}: estimating {label} lyric timing on {source}.", flush=True)
+        result = transcribe_lines(text, track, duration, model, job, args.nextfire)
+        if result is None:
+            print(f"{video_id}: alignment on {source} did not match enough of the {label} lyrics.", flush=True)
+            return None
+        lyric = job / "transcription-draft.lrc"
+        save_json(lyric, result)
+        print(f"{video_id}: accepted {label} timing on {source}.", flush=True)
+        if url:
+            print(f"{video_id}: lyric text from {url}", flush=True)
+        if attribution is not None and cover_reference and credited:
+            attribution["cover_lyric_credit"] = " ".join(credited.split())[:160]
+            if url:
+                attribution["cover_lyric_url"] = url
+        return title, artist or ("" if cover_reference else credited or ""), lyric, backing
+
     provided = override.get("lyrics")
     video_aliases = []
     automatic = not any(key in override for key in ("lyrics", "title", "artist", "candidate", "utaten_url"))
@@ -367,39 +399,38 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
         references = timing_references(
             title, artist, duration, override.get("utaten_url", ""),
             candidates, reference_aliases, allow_romaji, lines)
+        attempted = []
         available = set()
         tried = set()
         regular = ((*reference, cover and reference[0] == "UtaTen" and not override.get("utaten_url"))
                    for reference in references)
         fallback = video_lyric_references(title, artist, video_aliases, cover)
-        for label, text, credited, url, cover_reference in chain(regular, fallback):
+        for reference in chain(regular, fallback):
+            label, text, *_ = reference
             if not text:
                 continue
             available.add(label)
-            if tuple(text) in tried:
+            key = tuple(text)
+            if key in tried:
                 continue
-            tried.add(tuple(text))
-            source = url or label
-            print(f"{video_id}: estimating lyric timing from {source} with Whisper.", flush=True)
-            result = transcribe_lines(text, vocals(), duration, model, job, args.nextfire)
-            if result is None:
-                print(f"{video_id}: transcript did not match enough lyrics from {source}.", flush=True)
-                continue
-            lyric = job / "transcription-draft.lrc"
-            save_json(lyric, result)
-            if url:
-                print(f"{video_id}: lyric text from {url}", flush=True)
-            if attribution is not None and cover_reference and credited:
-                attribution["cover_lyric_credit"] = " ".join(credited.split())[:160]
-                if url:
-                    attribution["cover_lyric_url"] = url
-            return title, artist or ("" if cover_reference else credited or ""), lyric, backing
+            tried.add(key)
+            attempted.append(reference)
+            accepted = align_reference(reference, audio, "original mix")
+            if accepted is not None:
+                return accepted
         failure = ("the lyric text we found did not match the vocals" if available
                    else "we couldn't find published lyrics or verified subtitles")
         if not provided:
             for provider in ("UtaTen", "LRCLIB"):
                 if provider not in available:
                     print(f"KTV_LYRICS {video_id} missing-{provider}", flush=True)
+        if attempted:
+            print(f"{video_id}: original mix alignment exhausted. Trying full vocals.", flush=True)
+            stem = full_vocal_track(audio)
+            for reference in attempted:
+                accepted = align_reference(reference, stem, "full-vocal stem")
+                if accepted is not None:
+                    return accepted
     else:
         print(f"KTV_LYRICS {video_id} no-model", flush=True)
 

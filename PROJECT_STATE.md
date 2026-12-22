@@ -2,6 +2,14 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Full-vocal lyric fallback (#65)
+
+Plain references run on the original mix first. Only after those candidates
+fail does the GPU client generate a cacheable full-vocal stem for a retry.
+Provision the pinned model pair on the Windows GPU client before deployment.
+The local review for 自分勝手Dazzling uses the recovered line timing with the
+original soundtrack. See the issue for acceptance checks.
+
 ## Dashboard (#62)
 
 Only a future queue retry deadline marks a pending song Deferred. A GPU request or a ready Oracle turn is Queued even when the last attempt was deferred. Keep historical outcomes intact.

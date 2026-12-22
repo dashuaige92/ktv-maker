@@ -156,8 +156,13 @@ def provider_name(value=None):
 STEMS = ("backing-track.flac", "lead-vocal.flac")
 
 
-def local_split(source, directory):
-    names = STEMS
+FULL_VOCAL_MODEL = "full-vocal-mel-band-v1"
+FULL_VOCAL_STEMS = ("full-vocal.flac",)
+GPU_STEMS = {PROVIDERS["mel-band"]: STEMS, FULL_VOCAL_MODEL: FULL_VOCAL_STEMS}
+
+
+def local_split(source, directory, *, model=PROVIDERS["mel-band"]):
+    names = GPU_STEMS[model]
     duration = audio_duration(source)
 
     def validate(folder):
@@ -174,8 +179,11 @@ def local_split(source, directory):
             folder = Path(tmp)
             subprocess.run(["ffmpeg", "-v", "error", "-nostdin", "-i", source, "-vn",
                             "-ar", "44100", "-ac", "2", folder / "input.flac"], check=True)
-            result = subprocess.run([mel_band.PYTHON, mel_band.__file__, folder],
-                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+            command = [mel_band.PYTHON, mel_band.__file__, folder]
+            if model == FULL_VOCAL_MODEL:
+                command.append("--full-vocal")
+            result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if result.returncode:
                 lines = result.stderr.decode(errors="replace").strip().splitlines()
                 reason = lines[-1] if lines else f"exit {result.returncode}"
