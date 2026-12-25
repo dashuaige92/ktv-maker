@@ -2,6 +2,13 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Discovery preview (#67)
+
+Keep catalogue state on the PC in work/discovery.sqlite3. Start fresh curator
+sessions with one discovery.py brief (see README). Keep raw machine transfers
+out of prompts. No sample seeds, automated research, publishing or analytics
+adjustments in this stage. The private monitor reads a separate preview file.
+
 ## Scheduling (#66)
 
 scheduling.py shares receipt-based pacing and quota checks between the worker,

@@ -12,6 +12,7 @@ from contextlib import closing
 from backlog import Meter, cancel, get
 from upload import UPLOADS, save_json
 from scheduling import schedule
+from discovery import preview
 
 ROOT = Path("work")
 TOKEN = secrets.token_urlsafe(32)
@@ -304,6 +305,7 @@ def snapshot():
             songs[v] = dict(id=v, title=titles.get(v, v), status="Failed", listed=True,
                             runs=[], past=[], reason="Playlist entry only")
     return dict(at=now, pending=pending, health=health.get("checked_at", 0), alerts=list(health.get("active", {})),
+                discovery=preview(ROOT, set(songs)),
                 free=health.get("free_gib"), songs=list(songs.values()), collecting=collecting,
                 upload_limit=plan["capacity"], channel_pause=plan["pause"], schedule=plan,
                 uploads=plan["uploads"], units=remaining, limit=meter.limit, usage=usage, failed=len(failed),

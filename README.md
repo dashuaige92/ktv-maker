@@ -466,3 +466,47 @@ Keep port 8765 on loopback. Anyone with access to that tunnel can manage request
 ### Oracle translation identity
 
 The playlist worker service selects Codex for Astra and removes API key variables. Before deploying, install Codex on the worker PATH and sign in as the worker user with the same ChatGPT account used by the Windows incident relay. Verify with `codex login status`. The check confirms the login method only. Windows sessions do not follow the deployment. Keep the isolated cloud debugger account separate. Cached and reviewed translations remain available without a login.
+
+## Discovery preview
+
+Run from the PC project root. The PC owns work/discovery.sqlite3. Start each
+curator run in a fresh context with one brief, optionally supplying up to two
+artist, title or exact video ID lookups. Choose a category with a shortage.
+Keep raw API responses, song history, previous conversations, snapshots and
+sync logs out of model input. Never import either sample list.
+
+```powershell
+python discovery.py brief
+python discovery.py brief "Roselia" "MyGO!!!!!"
+python discovery.py import work/candidates.json
+python discovery.py sync ubuntu@HOST --identity PATH_TO_BATCH_SSH_KEY
+```
+
+Brief alternatives above return target, eligible and missing counts. Each
+lookup returns at most ten matches. Each component fits 3,000 UTF-8 bytes
+and the entire brief fits 9,000 bytes. These are byte limits on catalogue
+context, not token limits on research. One brief per session is a curator
+instruction. The CLI caps queries per invocation.
+
+Import takes a UTF-8 JSON array. Each object needs artist, title, category,
+an integer score from 0 through 100 and url (a resolved YouTube song link).
+The caller checks recording and availability. Import validates URL syntax,
+normalizes artist/title identity and keeps the first source for each identity.
+Reimport the same identity and video ID to update score and category.
+Include version distinctions in the title. No automatic source resolution yet.
+
+Targets are anime_new 225, anime_classic 300, pop_new 150, pop_classic 75,
+anime_deep 300, franchise 300 and vtuber 150. Sort each category by score
+and interleave proportionally. Leave unfilled quotas open.
+
+Sync requires both installations on this revision and a batch-capable SSH
+identity with the pinned host in ~/.ssh/ktv-oracle.pending (override with
+--hosts). Oracle history and receive actions are internal SSH endpoints.
+The PC remembers all observed request and job receipt source IDs, including
+failed attempts, across syncs. The single-channel preview is replaced
+atomically on Oracle only for newer revisions. Keep the PC clock synchronized.
+The private monitor shows category counts and ten upcoming songs. No worker
+claims, viewer replies, live uploads or scheduled tasks are created.
+
+Run python -m unittest discover -s tests -p test_discovery.py for synthetic
+catalogue, restart, interrupted transfer and mocked SSH checks.
