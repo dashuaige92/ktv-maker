@@ -2,6 +2,13 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Scheduling (#66)
+
+scheduling.py shares receipt-based pacing and quota checks between the worker,
+catalogue and private dashboard. Preserve the project insert counter alongside
+upload receipts. See README for viewer priority, pacing and retry rules.
+Automatic discovery remains a separate milestone.
+
 ## Full-vocal lyric fallback (#65)
 
 Plain references run on the original mix first. Only after those candidates
@@ -27,7 +34,7 @@ The default is Mel-Band via the Windows GPU client (#58, #59). Oracle CPU infere
 ## Production map
 
 - Oracle ARM runs user systemd timers. playlist_worker.py handles comment intake and processing separately. backlog.py owns request state. Only Failed remains a YouTube workflow playlist. Normal requests take priority over catalogue.py. Leave periodic checks to timers. For diagnosis request short filtered logs, never entire journals or credential files.
-- batch.py coordinates cached song jobs under work/playlist-jobs. Preserve receipts, pending markers and locks. Check before calling paid services. Keep the 10-minute source limit and rolling 50 uploads per 24h.
+- batch.py coordinates cached song jobs under work/playlist-jobs. Preserve receipts, pending markers and locks. Check before calling paid services. Keep the 10-minute source limit and rolling 100-upload ceiling per 24h.
 - Use the interleaved layout for Japanese with romaji and English. Chinese uses pinyin. Keep backing vocals, fixed-size phrase breaks and artwork. See README for alignment, lyric fallback and preview commands.
 - Public uploads are the default. --reupload preserves the original and appends (deprecated) after success. --replace-upload deletes the old copy. Never substitute one on retry. Issue #53 tracks the 42-song layout migration. Check its live state before touching it. Exclusions are Chinese songs and the already updated Go Wild.
 - astra_lyrics.py uses a separate ChatGPT login from isolated_debug.py. The worker selects GPT-6.2 Sol for new translations and reuses Astra receipts. The debugger guard measures shared weekly changes around repairs only. No paid API fallback.

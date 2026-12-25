@@ -235,16 +235,34 @@ Oversize songs are recorded as too_long and skipped. Temporary errors stop proce
 for that run and defer the affected track for five minutes. The worker never enables
 replacement uploads. Confirmed recordings reuse existing receipts.
 
-Single-link song comments get priority at the next track boundary. After three
-singles, one waiting bulk request gets a turn. Playlists and multi-link comments
-share the bulk class. Service rotates by author and then by request across restarts.
+The three oldest outstanding single-link songs per author take priority at each
+track boundary. Deferred songs still hold a place. Later singles share bulk service
+with playlists and multi-link comments until promoted. Authors and requests rotate
+within a class. Ready viewer work precedes idle catalogue maintenance.
 
-The upload cap is 50 per rolling 24 hours, including CLI uploads. Both ordinary
-and playlist intake share an estimated 8,500-unit daily worker budget with 1,600 units
-reserved for polling. Reads cost one unit, playlist edits and comment writes cost 50.
-Upload initiation uses the separate YouTube upload allowance. Charges persist before
-requests and reset at Pacific midnight. Actual project use may include other clients.
-An explicit uploadLimitExceeded response pauses conversions for 24 hours.
+The worker targets 80 uploads per rolling day at the normal 100-upload ceiling.
+Each upload (including CLI) advances the next background slot 18 minutes from
+the later of its timestamp and the previous schedule. Singles can run ahead,
+so a burst of 10 uses the next 10 slots. Idle periods bank at most one turn.
+The schedule replays per-channel upload receipts including uncertain final PUTs.
+Cached completions cost no additional slot. The private dashboard shows the
+balance, effective ceiling, viewer headroom, next expiry and limiting resource.
+The next slot is an estimate before processing time and future requests.
+
+The worker budgets 8,500 general units daily, reserving 1,600 for polling and
+another 2,000 from background work for viewers. Reads cost one unit and comment
+writes and playlist edits cost 50. A separate project counter in
+`work/secrets/youtube-uploads/insert-count.json` charges before each resumable
+upload POST, even on failure. Resuming an existing session costs no new POST.
+Both API budgets reset at Pacific midnight. Other clients and activity before
+counter installation are outside the estimates. Background work leaves 20
+upload calls for viewers at the normal ceiling.
+
+On uploadLimitExceeded the worker waits for the oldest rolling receipt to
+expire plus a minute, with a minimum five-minute backoff doubling to six hours.
+Repeated rejections with recent uploads lower the worker ceiling to the observed
+count. The target scales to 80% and the ceiling can rise by five per elapsed
+day through the latest successful upload, up to 100. Channel limits are estimates.
 Project quota errors pause further API work until reset. On Windows install `tzdata` in the venv.
 
 Authorize the KTV channel with `upload.py auth --channel CHANNEL_ID --renew --manage`.

@@ -73,7 +73,7 @@ class Reupload(unittest.TestCase):
             plan.write_text(json.dumps(dict(active=True,songs={video:dict(previous="old")})))
             with closing(backlog.open_db(root,"owner")) as db, patch.object(batch,"JOBS",root), \
                     patch.object(batch,"process") as process, patch("catalogue.housekeeping.ready",return_value=True), \
-                    patch("catalogue.recent_uploads",side_effect=[50,0]):
+                    patch("scheduling.schedule",side_effect=[dict(background=False),dict(background=True)]):
                 for expected in [True,False]:
                     catalogue.run_one({"channel":"owner"},db,backlog.Meter(db),Mock())
                     self.assertEqual(json.loads(plan.read_text())["active"],expected)

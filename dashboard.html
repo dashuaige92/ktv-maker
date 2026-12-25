@@ -4,7 +4,7 @@
 </style>
 <main><header><h1><span class=brand><i></i><i></i><i></i><i></i></span>KTV Maker <small> / Operations</small></h1><div class=row><a href="https://github.com/dashuaige92/ktv-maker-ops/issues">Incidents ↗</a><a href="https://music.youtube.com/playlist?list=PLN7oshUUYJmo">Failed playlist ↗</a><span class=tag id=health>Connecting</span></div></header>
 <div id=banner role=status></div><section class=hero id=hero>Reading Oracle…</section>
-<div id=cards class=cards></div><section class=line id=metrics></section><p id=week class=muted style="margin-bottom:18px"></p>
+<div id=cards class=cards></div><section class=line id=metrics></section><section id=schedule></section><p id=week class=muted style="margin-bottom:18px"></p>
 <details class=box><summary class=row style="padding:16px"><b>YouTube API usage</b><small id=spent></small></summary>
 <div class=info><div id=usage class=segments></div><small>Worker estimates since midnight Pacific. Upload calls have a separate allowance. Earlier usage and quota holds are grouped together.</small>
 <p><a href="https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas?project=ktv-maker">View all project usage on Google Cloud ↗</a></p></div></details>
@@ -89,6 +89,15 @@ function show(){
  $('hero').innerHTML=active?'<small>NOW PROCESSING</small><h2>'+esc(active.title)+'</h2><p>'+esc(active.runs.at(-1).stages.at(-1)[0])+' · '+dur(d.at-active.runs.at(-1).start)+' elapsed</p>':'<small>ORACLE WORKER</small><h2>No active conversion</h2><p>'+all.filter(s=>s.status==='Queued').length+' queued · '+d.collecting+' requests expanding</p>';
  $('cards').innerHTML=group.map(s=>'<button data-filter="'+s+'" class="'+(s===filter?'on':'')+'">'+label(s)+'<b>'+all.filter(x=>x.status===s).length+'</b></button>').join('');
  $('metrics').innerHTML=[['On Failed playlist',d.failed+' incl. retries'],['Uploads · 24h',d.uploads+' / '+d.upload_limit],['API units left · est.',d.units+' / '+d.limit],['Free disk',d.free+' GiB'],['Oracle debugger',d.debugger.status||'Off']].map(([k,v])=>'<div class=metric><small>'+k+'</small><b>'+esc(v)+'</b></div>').join('');
+ const plan=d.schedule;
+ if(plan){
+   const when=t=>t?clock(t):'&mdash;';
+   const fields=[['Upload calls left today (est.)',plan.inserts],['Viewer slots protected',plan.protected],
+     ['Slot balance',plan.balance],['Next background slot',plan.background?'Now':when(plan.next_at)],
+     ['Next upload expires',when(plan.expires)],['Channel retry',when(plan.pause)]];
+   $('schedule').innerHTML='<h2 style="margin:20px 0 8px">Background uploads &middot; '+esc(plan.reason)+'</h2>'+
+     '<div class="line">'+fields.map(([k,v])=>'<div class="metric"><small>'+k+'</small><b>'+v+'</b></div>').join('')+'</div>';
+ }
  $('week').textContent=d.week?.reset ? 'Subscription · '+d.week.charged+' / 30 percentage points attributed to the debugger (estimate) · '+d.week.account+'% account use at '+clock(d.week.at)+' · Reset '+clock(d.week.reset) : '';
  const rank=s=>{let i=group.indexOf(s.status);return i<0?6:i};
  const rows=all.filter(s=>(filter==='All songs'||s.status===filter||filter==='With incidents'&&(s.past.length||s.reason)||filter==='On Failed playlist'&&s.listed||filter==='Flagged'&&s.flagged)&&(s.id+' '+s.title).toLowerCase().includes(q)).sort((a,b)=>rank(a)-rank(b));

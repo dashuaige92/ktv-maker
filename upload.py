@@ -1,6 +1,8 @@
 """Authorize a local YouTube channel and upload a finished KTV video."""
 
 import argparse
+from datetime import datetime
+from zoneinfo import ZoneInfo
 import json
 import os
 from pathlib import Path
@@ -24,7 +26,8 @@ SECRETS = Path(__file__).with_name("work") / "secrets"
 CLIENT_FILE = SECRETS / "youtube-oauth-client.json"
 TOKEN_FILE = SECRETS / "youtube-oauth-token.json"
 UPLOADS = SECRETS / "youtube-uploads"
-DAILY_UPLOAD_LIMIT = 50
+DAILY_UPLOAD_LIMIT = 100
+INSERT_LIMIT = 100
 UPLOAD_WINDOW_SECONDS = 24 * 60 * 60
 UPLOAD_LIMIT_MESSAGE = f"KTV upload limit reached ({DAILY_UPLOAD_LIMIT} uploads in a rolling 24-hour window)"
 UPLOAD_URL = "https://www.googleapis.com/upload/youtube/v3/videos"
@@ -124,20 +127,43 @@ def resume_offset(response, total):
     return int(match[1]) + 1
 
 
-def recent_uploads(channel, directory=None, *, exclude=None):
+def upload_times(channel, directory=None, *, exclude=None):
+    """One timestamp per video, including uncertain final PUTs until reconciled."""
     directory = UPLOADS if directory is None else directory
-    cutoff = time.time() - UPLOAD_WINDOW_SECONDS
-    recent = set()
+    stamps = {}
     for path in directory.glob(f"{channel}-*.json"):
         if path == exclude:
             continue
         state = json.loads(path.read_text(encoding="utf-8"))
         if video_id := state.get("video_id"):
-            if state.get("uploaded_at", path.stat().st_mtime) > cutoff:
-                recent.add(video_id)
-        elif state.get("final_chunk_at", 0) > cutoff:
-            recent.add(path)
-    return len(recent)
+            stamp = state.get("uploaded_at") or path.stat().st_mtime
+            stamps[video_id] = min(stamps.get(video_id, stamp), stamp)
+        elif state.get("final_chunk_at"):
+            stamps[path] = state["final_chunk_at"]
+    return sorted(stamps.values())
+
+
+def recent_uploads(channel, directory=None, *, exclude=None):
+    cutoff = time.time() - UPLOAD_WINDOW_SECONDS
+    return sum(t > cutoff for t in upload_times(channel, directory, exclude=exclude))
+
+
+def inserts_left(directory, day):
+    path = directory / "insert-count.json"
+    if not path.exists():
+        return INSERT_LIMIT
+    state = json.loads(path.read_text(encoding="utf-8"))
+    return INSERT_LIMIT - (state["used"] if state["day"] == day else 0)
+
+
+def reserve_insert(directory):
+    # Project-wide. A failed POST costs a call too. Session probes and PUTs do not.
+    with FileLock(str(directory / "insert-count.lock"), timeout=15):
+        day = datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+        left = inserts_left(directory, day)
+        if left <= 0:
+            raise ValueError("Local daily upload initiation budget reached")
+        save_json(directory / "insert-count.json", json.dumps(dict(day=day, used=INSERT_LIMIT-left+1)))
 
 
 def upload_video(session, video, channel, metadata, directory, replaces=None):
@@ -167,6 +193,7 @@ def upload_video(session, video, channel, metadata, directory, replaces=None):
             response = put(url, b"", f"bytes */{size}")
             offset = resume_offset(response, size) if response.status_code not in {200, 201} else size
         else:
+            reserve_insert(directory)
             response = session.post(
                 UPLOAD_URL, params={"part": "snippet,status", "uploadType": "resumable"},
                 json=metadata, headers={"X-Upload-Content-Length": str(size),

@@ -21,13 +21,14 @@ from google.oauth2.credentials import Credentials
 from requests import RequestException
 
 import backlog as b
+import scheduling
 import os
 import split
 import batch
 import housekeeping
 from lookup import youtube_id
-from upload import (DAILY_UPLOAD_LIMIT, DEFAULT_VISIBILITY, MANAGE_SCOPE, TOKEN_FILE,
-                    UPLOAD_LIMIT_MESSAGE, api_diagnostic, owned_video, recent_uploads, save_json,
+from upload import (DEFAULT_VISIBILITY, MANAGE_SCOPE, TOKEN_FILE,
+                    api_diagnostic, owned_video, save_json,
                     verify_channel)
 
 
@@ -373,7 +374,7 @@ def defer_track(db, item, channel, now):
     b.put(db, key, str(retry_at))
 
 
-def process_backlog(session, config, options, db, meter):
+def process_backlog(session, config, options, db, meter, verified=False):
     channel, failed_id = config["channel"], config["failed"]
     args = SimpleNamespace(
         channel=channel, privacy=DEFAULT_VISIBILITY, replace_upload=False, retry_failed_splits=False,
@@ -382,13 +383,9 @@ def process_backlog(session, config, options, db, meter):
     )
     failed = None
     for _ in range(3):
-        if int(b.get(db, "channel_pause") or 0) > time.time():
-            LOG.info("Channel upload pause active")
-            break
-        if recent_uploads(channel) >= DAILY_UPLOAD_LIMIT:
-            LOG.info("%s. Ending Queue processing for this run.", UPLOAD_LIMIT_MESSAGE)
-            break
-        if meter.remaining() < meter.floor + 110:
+        plan = scheduling.schedule(db, meter, config)
+        meter.floor = plan["floor"]
+        if meter.remaining() < meter.floor + scheduling.TRACK_UNITS:
             raise b.BudgetReached("reserving capacity for polling and feedback")
         if not housekeeping.ready(batch.JOBS.parent):
             break
@@ -398,6 +395,15 @@ def process_backlog(session, config, options, db, meter):
         video = item["video"]
         job = batch.JOBS / video
         try:
+            cached = (job / f"upload-{channel}.json").is_file()
+            if not cached and not plan["background" if item["bulk"] else "single"]:
+                LOG.info("Upload deferred: %s", plan["reason"])
+                break
+            if item["bulk"] and not cached:
+                meter.floor += scheduling.VIEWER_UNITS
+            if not verified:
+                verify_channel(session, channel)
+                verified = True
             job.mkdir(parents=True, exist_ok=True)
             with FileLock(str(job / "job.lock"), timeout=0):
                 # Include the upload subprocess's channel check. Uploads have a separate cap.
@@ -454,12 +460,13 @@ def process_backlog(session, config, options, db, meter):
             with db:
                 db.execute("UPDATE requests SET turn=? WHERE id=?", (time.time_ns(), item["id"]))
                 defer_track(db, item, channel, int(time.time()))
-                if "uploadLimitExceeded" in str(error):
-                    b.put(db, "channel_pause", str(int(time.time()) + 86400))
+            if "uploadLimitExceeded" in str(error):
+                scheduling.reject(db, channel)
             if any(word in str(error) for word in ("quotaExceeded", "dailyLimitExceeded")):
                 meter.exhausted()
             break
         finally:
+            meter.floor = plan["floor"]
             with db:
                 db.execute("DELETE FROM settings WHERE key='processing_track'")
 
@@ -485,15 +492,15 @@ def run_cycle(session, config, options, mode="both"):
                 run_one(config, db, meter, session)
                 LOG.info("No ready tracks")
                 return
-            verify_channel(session, channel)
             if mode != "process":
+                verify_channel(session, channel)
                 scan(session, channel, db)
             meter.floor = max(0, int(config.get("poll_reserve", 1600)))
             if mode != "process":
                 expand(session, db, config)
                 feedback(session, channel, db)
             if mode != "intake":
-                process_backlog(session, config, options, db, meter)
+                process_backlog(session, config, options, db, meter, verified=mode == "both")
             if mode == "both":
                 feedback(session, channel, db)
         except b.BudgetReached as error:

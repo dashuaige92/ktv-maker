@@ -10,7 +10,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from contextlib import closing
 from backlog import Meter, cancel, get
-from upload import UPLOADS, DAILY_UPLOAD_LIMIT, recent_uploads, save_json
+from upload import UPLOADS, save_json
+from scheduling import schedule
 
 ROOT = Path("work")
 TOKEN = secrets.token_urlsafe(32)
@@ -221,7 +222,7 @@ def snapshot():
         meter = Meter(db, config.get("daily_units", 8500))
         remaining = meter.remaining()
         usage = meter.breakdown()
-        pause = db.execute("SELECT value FROM settings WHERE key='channel_pause'").fetchone()
+        plan = schedule(db, meter, config)
         gpu = {key[4:] for key, in db.execute("SELECT key FROM settings WHERE key LIKE 'gpu:%'")}
         waits = {key[5:]: int(value) for key, value in db.execute(
             "SELECT key,value FROM settings WHERE key LIKE 'wait:%'")}
@@ -304,8 +305,8 @@ def snapshot():
                             runs=[], past=[], reason="Playlist entry only")
     return dict(at=now, pending=pending, health=health.get("checked_at", 0), alerts=list(health.get("active", {})),
                 free=health.get("free_gib"), songs=list(songs.values()), collecting=collecting,
-                upload_limit=DAILY_UPLOAD_LIMIT, channel_pause=int(pause[0]) if pause else 0,
-                uploads=recent_uploads(channel), units=remaining, limit=meter.limit, usage=usage, failed=len(failed),
+                upload_limit=plan["capacity"], channel_pause=plan["pause"], schedule=plan,
+                uploads=plan["uploads"], units=remaining, limit=meter.limit, usage=usage, failed=len(failed),
                 week=read(ROOT / "week.json"), debugger=read(ROOT / "debug-status.json"), revision=subprocess.check_output(
                     ["git", "rev-parse", "--short", "HEAD"], text=True).strip())
 

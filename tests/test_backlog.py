@@ -2,6 +2,8 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
+import time
+import upload
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -94,7 +96,10 @@ class BacklogTests(unittest.TestCase):
         for obj, name, fake in [
             (w.batch, "JOBS", self.root), (w.batch, "process", self.process),
             (w.housekeeping, "ready", lambda root: True),
-            (w, "recent_uploads", lambda c: self.uploads),
+            # Simulate evenly spaced completions for the intake and rotation tests.
+            (upload, "UPLOADS", self.root / "uploads"),
+            (upload, "upload_times", lambda c: [time.time()-1080*min(i, 79)-1
+                                                for i in range(self.uploads, 0, -1)]),
             (b.Meter, "day", lambda meter: str(self.day))
         ]:
             handle = patch.object(obj, name, fake)
@@ -182,11 +187,11 @@ class BacklogTests(unittest.TestCase):
         self.api.inputs.append(comment("b", "https://youtu.be/otherSong01", "two"))
         self.cycle()
         self.assertEqual(self.calls[3], "otherSong01")
-        for _ in range(16):
+        for _ in range(26):
             self.cycle()
-        self.assertEqual(len(self.calls), 50)
+        self.assertEqual(len(self.calls), 80)
         self.cycle()
-        self.assertEqual(len(self.calls), 50)
+        self.assertEqual(len(self.calls), 80)
         for _ in range(5):
             self.day += 1
             self.uploads = 0
@@ -219,7 +224,37 @@ class BacklogTests(unittest.TestCase):
                 item = b.claim(db, 100)
                 order.append(item["video"])
                 b.finish(db, item, "completed")
-        self.assertEqual(order, ["s0","s1","s2","0-0","s3","s4","s5","1-0","0-1","1-1"])
+        self.assertEqual(order, ["s0","s1","s2","s3","s4","s5","0-0","1-0","0-1","1-1"])
+
+    def test_three_places_include_waits_and_promote_after_completion(self):
+        with self.db() as db:
+            for i in range(5):
+                video = self.ids[i]
+                b.submit(db, str(i), "", "viewer" if i < 4 else "other", video)
+                b.page(db, db.execute("SELECT * FROM requests ORDER BY id DESC").fetchone(), [video])
+            first = b.next_track(db, 100)
+            with db:
+                for video in self.ids[:3]:
+                    b.put(db, "gpu:" + video, "waiting")
+            other = b.next_track(db, 100)
+            self.assertEqual(other["video"], self.ids[4])
+            b.finish(db, other, "completed")
+            self.assertTrue(b.next_track(db, 100)["bulk"])
+            b.finish(db, first, "completed")
+        with self.db() as db:
+            self.assertFalse(b.next_track(db, 100)["bulk"])
+
+    def test_paced_playlist_yields_to_single_then_waits(self):
+        stamps = []
+        def record(video, *args):
+            stamps.append(time.time())
+            return self.process(video, *args)
+        with patch.object(upload, "upload_times", return_value=stamps), patch.object(w.batch, "process", record):
+            self.cycle()
+            self.api.inputs.append(comment("b", "https://youtu.be/otherSong01", "two"))
+            self.cycle()
+            self.cycle()
+            self.assertEqual(self.calls, [self.ids[0], "otherSong01"])
 
     def test_channel_limit_stops_new_work(self):
         with patch.object(w.batch, "process", side_effect=ValueError("uploadLimitExceeded")) as proc:
@@ -306,7 +341,7 @@ class BacklogTests(unittest.TestCase):
 
     def test_large_ordinary_burst(self):
         self.api.inputs = [comment("bulk", " ".join("https://youtu.be/" + v for v in self.ids[:101]), "a")]
-        self.uploads = 50
+        self.uploads = 80
         for _ in range(3):
             self.cycle()
         with self.db() as db:

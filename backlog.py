@@ -160,22 +160,24 @@ def page(db, request, videos, token="", error=None):
 
 
 def next_track(db, now):
-    # A comment containing a bundle of links is bulk work too.
+    # Rank before excluding deferred tracks. GPU waits still occupy priority places.
     return db.execute("""
         WITH served AS (SELECT author,max(turn) AS last FROM requests
                         WHERE phase!='collect' GROUP BY author),
-        ready AS (
-        SELECT r.*,t.id AS track,t.video,served.last AS last_turn,
-               (r.playlist OR EXISTS(SELECT 1 FROM requests p
-                 WHERE p.comment=r.comment AND p.id!=r.id)) AS bulk
-        FROM requests r JOIN served USING(author)
-        JOIN tracks t ON t.request=r.id WHERE r.phase='ready' AND t.result IS NULL
-        AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='gpu:'||t.video)
-        AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='wait:'||t.video
-                         AND CAST(s.value AS INTEGER)>?))
-        SELECT *,max(bulk) OVER () AS bulk_waiting FROM ready
-        ORDER BY (bulk=?) DESC,last_turn,turn,id,track LIMIT 1""",
-        (now, int(get(db, "single_streak") or 0) >= 3)).fetchone()
+        pending AS (
+            SELECT r.*,t.id AS track,t.video,served.last AS last_turn,
+                   (r.playlist OR EXISTS(SELECT 1 FROM requests p
+                     WHERE p.comment=r.comment AND p.id!=r.id)) AS bundle
+            FROM requests r JOIN served USING(author)
+            JOIN tracks t ON t.request=r.id WHERE r.phase='ready' AND t.result IS NULL),
+        ranked AS (
+            SELECT *, (bundle OR row_number() OVER (
+                PARTITION BY author,bundle ORDER BY id,track)>3) AS bulk FROM pending)
+        SELECT * FROM ranked
+        WHERE NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='gpu:'||ranked.video)
+        AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='wait:'||ranked.video
+                         AND CAST(s.value AS INTEGER)>?)
+        ORDER BY bulk,last_turn,turn,id,track LIMIT 1""", (now,)).fetchone()
 
 
 def claim(db, now):
@@ -185,8 +187,6 @@ def claim(db, now):
         db.execute("BEGIN IMMEDIATE")
         item = next_track(db, now)
         if item:
-            streak = int(get(db, "single_streak") or 0)
-            put(db, "single_streak", str(streak+1 if item["bulk_waiting"] and not item["bulk"] else 0))
             put(db, "processing_track", str(item["track"]))
         return item
 

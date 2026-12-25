@@ -7,12 +7,12 @@ from types import SimpleNamespace
 
 from filelock import FileLock
 
-import backlog
+import scheduling
 import batch
 import housekeeping
 import split
 from ktv import file_digest
-from upload import DAILY_UPLOAD_LIMIT, recent_uploads, save_json, owned_video
+from upload import save_json, owned_video
 
 LOG = logging.getLogger(__name__)
 
@@ -24,11 +24,11 @@ def run_one(config, db, meter, session):
         return
     plan = json.loads(path.read_text(encoding="utf8"))
     now = int(time.time())
-    if not plan.get("active") or now < int(backlog.get(db, "channel_pause") or 0):
+    if not plan.get("active") or not scheduling.schedule(db, meter, config)["background"]:
         return
-    if recent_uploads(channel) >= DAILY_UPLOAD_LIMIT or not housekeeping.ready(batch.JOBS.parent):
+    if not housekeeping.ready(batch.JOBS.parent):
         return
-    meter.floor = max(0, int(config.get("poll_reserve", 1600)))
+    meter.floor = max(0, int(config.get("poll_reserve", 1600))) + scheduling.VIEWER_UNITS
     for video, entry in plan["songs"].items():
         if entry.get("status") in ("done", "blocked") or entry.get("retry_at", 0) > now:
             continue
@@ -77,8 +77,7 @@ def run_one(config, db, meter, session):
             except (ValueError, OSError, KeyError) as exc:
                 error = str(exc)
                 if "uploadLimitExceeded" in error:
-                    with db:
-                        backlog.put(db, "channel_pause", str(int(time.time())+86400))
+                    scheduling.reject(db, channel)
                 elif "quotaExceeded" in error or "dailyLimitExceeded" in error:
                     meter.exhausted()
                 else:

@@ -50,7 +50,11 @@ class MonitorTests(unittest.TestCase):
 
                 def check(status, gpu=False, deadline=None):
                     db.commit()
-                    song = monitor.snapshot()["songs"][0]
+                    snapshot = monitor.snapshot()
+                    self.assertEqual(snapshot["schedule"]["target"], 80)
+                    self.assertEqual(snapshot["schedule"]["capacity"], snapshot["upload_limit"])
+                    self.assertEqual(snapshot["schedule"]["balance"], 1)
+                    song = snapshot["songs"][0]
                     self.assertEqual((song["status"], song["gpu_pending"], song["retry_at"]),
                                      (status, gpu, deadline))
                     self.assertEqual(song["runs"][-1]["outcome"], "Deferred")
