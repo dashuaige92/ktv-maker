@@ -2,6 +2,16 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## PC curator (#68)
+
+Run curator.py and discovery.py with the maintainer PC project root as working directory.
+The live catalogue and initial curator68.json export are under its ignored work/ directory.
+Live batch used artist searches plus locally supplied YouTube Music playlist
+metadata and individual player checks. The CLI accepts artist/title leads. See README for
+fresh lead format, search budget, evidence and refresh semantics. Keep
+leads and raw results out of prompts and Git. No scheduled research or
+worker consumption yet. Preview #67 deployed at 5287c5e.
+
 ## Discovery preview (#67)
 
 Keep catalogue state on the PC in work/discovery.sqlite3. Start fresh curator

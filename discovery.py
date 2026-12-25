@@ -57,18 +57,22 @@ def candidate(row):
                 url="https://www.youtube.com/watch?v=" + video)
 
 
+def insert_candidate(db, raw):
+    r = candidate(raw)
+    key = json.dumps([normalize(r["artist"]), normalize(r["title"])])
+    db.execute("""INSERT INTO recordings VALUES(?,?,?,?,?,?)
+        ON CONFLICT(video) DO UPDATE SET score=excluded.score, category=excluded.category
+        WHERE recordings.identity=excluded.identity
+        ON CONFLICT(identity) DO NOTHING""",
+        (youtube_id(r["url"]), r["artist"], r["title"], r["category"], r["score"], key))
+
+
 def ingest(db, rows):
     if not isinstance(rows, list):
         raise ValueError("Expected JSON array")
     with db:
         for raw in rows:
-            r = candidate(raw)
-            key = json.dumps([normalize(r["artist"]), normalize(r["title"])])
-            db.execute("""INSERT INTO recordings VALUES(?,?,?,?,?,?)
-                ON CONFLICT(video) DO UPDATE SET score=excluded.score, category=excluded.category
-                WHERE recordings.identity=excluded.identity
-                ON CONFLICT(identity) DO NOTHING""",
-                (youtube_id(r["url"]), r["artist"], r["title"], r["category"], r["score"], key))
+            insert_candidate(db, raw)
 
 
 def context(db, query=None):

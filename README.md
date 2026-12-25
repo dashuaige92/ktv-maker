@@ -510,3 +510,37 @@ claims, viewer replies, live uploads or scheduled tasks are created.
 
 Run python -m unittest discover -s tests -p test_discovery.py for synthetic
 catalogue, restart, interrupted transfer and mocked SSH checks.
+
+## PC discovery and curation (#68)
+
+Use the same PC working directory as discovery.py. Read one brief and
+choose fresh leads for categories with shortages. Use current release or
+chart evidence for trending picks, long-term familiarity for classics,
+and specific fan demand for deeper cuts, franchises and VTubers. Never
+copy the sample lists. The curator assigns categories and scores. Use
+an exact title for anime tie-ins or artists spanning multiple categories.
+Omit title only when the artist's catalogue fits the category.
+
+Write a private UTF-8 JSON array of 1–20 objects in work/leads.json.
+Each object needs artist, category and integer score (0–100). Optional
+title must match after Unicode, case and whitespace normalization.
+Run python curator.py work/leads.json --budget 60. This contacts YouTube
+Music via ytmusicapi without upload credentials. Budget counts search
+and get_song calls (1–100), not internal HTTP retries or upload quota.
+Each lead examines up to 20 song results and accepts up to three.
+Rotate leads if the budget runs out. Only aggregate counts and remaining
+shortages go to stdout. Use discovery.py sync separately.
+
+Require playable official audio or music video metadata, matching ID,
+title and artist, and 100–600 seconds. Skip common alternate versions, shortened edits and duplicate official
+video titles with matching artist and recognizable video labels.
+Strict matching may miss collaborations or localized names. Category
+relevance comes from the lead. This does not verify reuse rights.
+Each accepted recording commits alongside its evidence. Retry after a
+network error to skip saved IDs and expand further. Pass --refresh with
+exact titles to rescore existing matches. Missing results do not delete
+old entries. Scores use 80% curator judgment plus 2.5 points per order
+of magnitude of source views, capped at 20 points. Channel performance
+feedback is deferred. Snapshot quotas still apply to the larger pool.
+
+Run python -m unittest discover -s tests -p test_curator.py offline.
