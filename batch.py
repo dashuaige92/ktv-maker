@@ -335,10 +335,12 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
     backing = None
     model = whisper_model(args)
 
-    def align_reference(reference, track, source):
+    def align_reference(reference, track, source, *, attempts=None):
         label, text, credited, url, cover_reference = reference
         print(f"{video_id}: estimating {label} lyric timing on {source}.", flush=True)
-        result = transcribe_lines(text, track, duration, model, job, getattr(args, "nextfire", None))
+        options = {} if attempts is None else {"attempts": attempts}
+        result = transcribe_lines(text, track, duration, model, job,
+                                  getattr(args, "nextfire", None), **options)
         if result is None:
             print(f"{video_id}: alignment on {source} did not match enough of the {label} lyrics.", flush=True)
             return None
@@ -417,8 +419,10 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
                 reference = label, text, credit, page, is_cover
                 if isinstance(text, ConfirmedLyrics):
                     # Whisper supplies timing only. Never substitute another lyric.
+                    attempts = []
                     for track, source in ((audio, "original mix"), (None, "full-vocal stem")):
-                        accepted = align_reference(reference, track or stem or full_vocal_track(audio), source)
+                        accepted = align_reference(reference, track or stem or full_vocal_track(audio),
+                                                   source, attempts=attempts)
                         if accepted is not None:
                             return accepted
                     error = LyricsNeeded("Confirmed UtaTen lyrics need timing review: " + page)

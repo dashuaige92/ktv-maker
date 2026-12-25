@@ -118,6 +118,10 @@ def _word_anchors(lines, words, japanese):
 
 def match_lines(lines, words, duration, japanese=False):
     rows, coverage = word_anchors(lines, words, japanese)
+    return format_matches(lines, rows, coverage, duration)
+
+
+def format_matches(lines, rows, coverage, duration):
     if coverage < 0.65 or any(row is None for row in rows):
         return None
 
@@ -162,12 +166,41 @@ def transcript(vocals, model, job, japanese):
     return words
 
 
-def transcribe_lines(lines, vocals, duration, model, job, nextfire=None):
+def complementary_matches(lines, mix, stem, duration):
+    # Both tracks share the recording clock. Require independent evidence
+    # for the recording and agreement wherever both have a line.
+    primary, coverage = word_anchors(lines, mix, False)
+    secondary, other = word_anchors(lines, stem, False)
+    if min(coverage, other) < 0.65:
+        return None
+    merged = []
+    shared = 0
+    for left, right in zip(primary, secondary):
+        if left and right:
+            if abs(left[0] - right[0]) > 0.75:
+                return None
+            shared += 1
+        else:
+            anchor = left or right
+            if not anchor or anchor[2] < 0.8 or anchor[3] != 0:
+                return None
+        merged.append(left or right)
+    if shared < 2 or any(a[1] - 0.4 > b[0] + 0.05 for a, b in zip(merged, merged[1:])):
+        return None
+    return format_matches(lines, merged, coverage, duration)
+
+
+def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, attempts=None):
     japanese = any(KANA.search(line) for line in lines)
     words = transcript(vocals, model, job, japanese)
     if japanese:
         lines = recording_readings(lines, words)
     result = match_lines(lines, words, duration, japanese)
+    if result is None and not japanese and attempts is not None:
+        if attempts:
+            result = complementary_matches(lines, attempts[0], words, duration)
+        else:
+            attempts.append(words)
     if result is None and japanese and nextfire:
         result = acoustic_line_timing(lines, words, vocals, Path(nextfire), duration)
     return result
