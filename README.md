@@ -165,7 +165,7 @@ python -m venv .venv
 .venv/Scripts/python batch.py "https://music.youtube.com/playlist?list=PLAYLIST_ID" --channel YOUR_YOUTUBE_CHANNEL_ID --nextfire work/models/nextfire --chinese-model work/models/mms-fa/model.pt
 ```
 
-Omit `--channel` to render locally. Without model arguments the renderer uses the available LRC timing. The batch emits a JSON result for each unique track and continues past tracks that need input or fail. The command exits with a nonzero status if any track remains blocked. Use `--retry-failed-splits` to retry a split that the provider marked failed.
+Omit `--channel` to render locally. Batch lyric verification needs a local Whisper model or eligible subtitles. The standalone renderer still accepts reviewed LRC timing. The batch emits a JSON result for each unique track and continues past tracks that need input or fail. The command exits with a nonzero status if any track remains blocked. Use `--retry-failed-splits` to retry a split that the provider marked failed.
 
 The batch looks up release artwork using the source track, artist, and album when available. If it cannot match a release, it uses the source video's thumbnail, then a solid background if no image is available. Artwork is cached per song. Use `--options work/playlist-options.json` to supply a local `cover` image or a full-screen `background` file. The same options file accepts credits, an LRC path, a specific LRCLIB candidate ID, or an UtaTen URL.
 
@@ -177,19 +177,19 @@ The batch looks up release artwork using the source track, artist, and album whe
 
 Once an upload succeeds, the batch stores its link per source video ID and destination channel in `work/playlist-jobs`. Rerunning the same playlist retries blocked tracks and returns completed upload links without sending the files again.
 
-Matching UtaTen readings take precedence over embedded Japanese furigana, with inline timestamps preserved. Where a reading cannot be transferred without changing lyric text or timing, the pipeline keeps the embedded reading or fills an empty reading with the dictionary. Set the song's `utaten_url` to pin an exact page or set `refresh_ruby` to `false` to preserve embedded Japanese readings.
+### Recording verification
 
-### When timed lyrics are missing
+The batch tries UtaTen first, including localized titles and cover aliases. Set `utaten_url` to pin a page. Each page keeps its own text and readings. Faster Whisper checks them against the original mix, then the worker retries rejected pages on full vocals before considering LRC text. A matching page supplies both lyrics and pronunciation. The worker never searches for a second page to overwrite those readings.
 
-The batch checks localized YouTube Music credits first and searches by title when artist credits are unavailable. For Topic uploads with a romanized title and English subtitle, the batch can recover a unique Japanese title from bilingual LRCLIB listings. It checks the artist, full subtitle and duration, then verifies timing against the vocals. It tries the closest LRCLIB durations first. For a duration mismatch beyond two seconds, it checks vocal anchors across the recording and shifts the existing LRC when they agree on a common offset. It can generate new timestamps when they do not.
+Fresh LRCLIB results, pinned candidates, supplied files and legacy `source.lrc` files are candidates. The worker strips embedded readings and regenerates timestamps against the recording, including for enhanced LRC. It rechecks the text on each run and can reuse a transcript keyed to audio, model and language. For incomplete Japanese matches, NextFire can estimate whole-song timing and cross-check it against Whisper.
 
-If no candidate supplies usable timing, the batch tries UtaTen lyric pages in search-result order. Title and artist guide the search. Faster Whisper verifies the text against the isolated lead vocal and estimates line timestamps. If verification fails, the batch tries the next page within the search limit. Plain LRCLIB lyrics are the next reference option. For Japanese lyrics with incomplete transcript matches, the configured NextFire model can estimate whole-song timing and cross-check it against Whisper. The batch retains the published text, caches the transcript, and writes `transcription-draft.lrc` when the match passes its checks. The acoustic aligner can then refine the sweep.
+The resulting `transcription-draft.lrc` retains published ruby. Where a unique surrounding phrase identifies literal kana in the transcript, those kana can supply missing readings. Whisper often emits kanji, so some pronunciations still need dictionary fallback. The worker rebuilds `verified-readings.lrc` for Japanese drafts and keeps numeric compounds together. Setting `refresh_ruby` to false cannot make source LRC readings authoritative.
 
 When the usual references miss, the worker also searches titles with presentation tags such as `[Original MV]` removed. For recognizable covers, it can search by song title without the cover artist. It uses alternate recordings for lyric text and estimates timing against the submitted recording. When that succeeds, the completion reply names the artist credited by the lyric source.
 
 Set `KTV_SERPAPI_KEY` in the worker's private `work/secrets/worker.env` to use Google's organic results for UtaTen discovery. The query uses `utaten` and the title and artist when known. The worker accepts only UtaTen lyric pages and still checks their titles and credits. Yahoo! Japan is used when the key is absent or SerpApi is unavailable.
 
-Install the optional local dependency with `python -m pip install faster-whisper`. The batch discovers local Hugging Face model snapshots under `work/models/whisper`. Use `--whisper-model` on the CLI or `whisper_model` in the worker config to point to a specific local Faster Whisper model directory. An explicit `lyrics` override takes precedence and accepts timed LRC or plain lyrics.
+Install the optional local dependency with `python -m pip install faster-whisper`. The batch discovers local Hugging Face model snapshots under `work/models/whisper`. Use `--whisper-model` on the CLI or `whisper_model` in the worker config to point to a specific local Faster Whisper model directory. An explicit `lyrics` override replaces LRCLIB candidates and accepts timed LRC or plain lyrics.
 
 If Whisper cannot supply usable timing, automatic lookup checks human-provided Japanese subtitles. It verifies sung cues against UtaTen and retains source timestamps in `subtitle-draft.lrc`. For live performances with alternate lyrics, set `subtitle_ranges` to reviewed pairs of start and end times in source seconds. If every automatic source is exhausted, the worker reports that usable lyrics are needed.
 

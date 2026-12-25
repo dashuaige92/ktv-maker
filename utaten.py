@@ -359,7 +359,7 @@ def iter_lyric_pages(title, artist, url, *, allow_romaji, verify_vocals=False):
             continue
         credited = unescape(TAG.sub("", credit[1])).strip() if credit else ""
         if verify_vocals:
-            if lines := plain_page_lines(lyric[1]):
+            if lines := vocal_page_lines(lyric[1]):
                 yield lines, credited, candidate
             continue
         if not (heading and credit):
@@ -393,6 +393,19 @@ def iter_lyric_pages(title, artist, url, *, allow_romaji, verify_vocals=False):
     matches = matches or phonetic
     if len(matches) == 1:
         yield matches[0]
+
+
+def vocal_page_lines(markup):
+    """Keep pronunciation and surface together through recording verification."""
+    def pair(base, reading):
+        base = TAG.sub("", base).strip()
+        reading = TAG.sub("", reading).strip()
+        if base and re.fullmatch("[ぁ-ゖァ-ヺー]+", reading):
+            return f"｜{base}《{reading}》"
+        return base
+
+    markup = HTML_RUBY.sub(lambda m: pair(m[1] or m[2], m[3]), markup)
+    return plain_page_lines(READING.sub(lambda m: pair(m[1], m[2]), markup))
 
 
 def plain_page_lines(markup):

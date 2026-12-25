@@ -14,13 +14,14 @@ from urllib.error import HTTPError
 
 from filelock import FileLock
 
+import furigana
 import lyric_comment
 import os
 import split
 from artwork import source_cover
-from ktv import INLINE, KANA, audio_duration, file_digest, parse_lrc
+from ktv import INLINE, KANA, RUBY, audio_duration, file_digest, parse_lrc
 from lookup import music_video_credits, credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args, video_lyric_titles
-from lyric_timing import plain_lines, retime_lyrics, transcribe_lines
+from lyric_timing import plain_lines, transcribe_lines
 from subtitle_lyrics import caption_lrc
 from upload import DEFAULT_VISIBILITY, VISIBILITIES, save_json
 from utaten import normalized, romanized_title_matches, vocal_lyric_pages
@@ -234,16 +235,14 @@ def catalog_readings(title, artist, duration, *, fallback_title=None, **filters)
     return matches or bilingual or fallback
 
 
-def recording_candidates(video_id, metadata, duration, override, job, model):
+def recording_candidates(video_id, metadata, duration, override, model):
     """Resolve catalog credits and retain alternate spellings for UtaTen."""
     title, artist = metadata["title"], metadata["artist"]
     reference_aliases = []
     allow_romaji = False
-    verify_artist = False
     candidates = lyric_candidates(title, artist)
     if (not candidates and (metadata.get("channel") or "").endswith(" - Topic")
-            and not any(k in override for k in ("artist", "title", "candidate", "utaten_url"))
-            and not (job / "source.lrc").is_file()):
+            and not any(k in override for k in ("artist", "title", "candidate", "utaten_url"))):
         track, singer = music_video_credits(YOUTUBE + video_id, title, topic_id=video_id)
         if singer and (credit_key(track), credit_key(singer)) != (credit_key(title), credit_key(artist)):
             alternate = lyric_candidates(track, singer)
@@ -256,7 +255,6 @@ def recording_candidates(video_id, metadata, duration, override, job, model):
             # A title and duration cannot establish the recording on their own.
             candidates = [entry for entry in lyric_candidates(title, "")
                           if abs((entry.get("duration") or 0) - duration) <= 2]
-            verify_artist = True
             # Some catalogs omit a trailing dash-enclosed subtitle.
             # Keep the source credits and require vocal verification.
             subtitle = re.fullmatch(r"(.+?)\s+[-–—]\s*[^–—-]+[-–—]", title.strip())
@@ -278,14 +276,11 @@ def recording_candidates(video_id, metadata, duration, override, job, model):
                 if (base, artist) not in reference_aliases:
                     reference_aliases.append((base, artist))
     candidates.sort(key=lambda entry: abs((entry.get("duration") or 0) - duration))
-    return title, artist, candidates, verify_artist, reference_aliases, allow_romaji
+    return title, artist, candidates, reference_aliases, allow_romaji
 
 
-def timing_references(title, artist, duration, url, candidates, aliases, allow_romaji, provided_lines):
+def published_references(title, artist, duration, url, candidates, aliases, allow_romaji):
     """Fetch each reference only after the previous one fails vocal matching."""
-    if provided_lines:
-        yield "provided", provided_lines, artist, ""
-
     for lines, credit, source in reference_lines(title, artist, url, candidates, duration,
                                                   allow_romaji=allow_romaji):
         yield "UtaTen", lines, credit, source
@@ -294,21 +289,31 @@ def timing_references(title, artist, duration, url, candidates, aliases, allow_r
             for lines, credit, source in vocal_lyric_pages(*alias, allow_romaji=allow_romaji and alias[1] == artist):
                 yield "UtaTen", lines, credit, source
 
-    tried = set()
+
+def candidate_references(candidates, provided_lines, artist, provided):
     for entry in candidates[:3]:
-        plain = entry.get("plainLyrics") or ""
-        if plain and plain not in tried:
-            tried.add(plain)
+        if synced := entry.get("syncedLyrics"):
+            try:
+                lines = candidate_lines(synced)
+            except ValueError:
+                continue
+            yield "LRCLIB", lines, entry.get("artistName"), ""
+    if provided_lines:
+        yield "provided" if provided else "LRCLIB", provided_lines, artist, ""
+    for entry in candidates[:3]:
+        if plain := entry.get("plainLyrics"):
             yield "LRCLIB", plain_lines(plain), entry.get("artistName"), ""
 
 
-def video_lyric_references(title, artist, aliases, cover):
+def video_lyric_references(title, artist, aliases, cover, *, published):
     credit_filter = None if cover else artist
     for alias in aliases:
         if credit_key(alias) == credit_key(title) and not (cover and artist):
             continue
-        for text, credit, url in vocal_lyric_pages(alias, credit_filter):
-            yield "UtaTen", text, credit, url, cover
+        if published:
+            for text, credit, url in vocal_lyric_pages(alias, credit_filter):
+                yield "UtaTen", text, credit, url, cover
+            continue
         entries = lyric_candidates(alias, credit_filter)
         plain_entries = [entry for entry in entries if entry.get("plainLyrics")]
         credits = {credit_key(entry.get("artistName") or "") for entry in plain_entries}
@@ -330,23 +335,10 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
     backing = None
     model = whisper_model(args)
 
-    def vocals():
-        nonlocal backing
-        if backing is None:
-            print(f"KTV_STAGE {video_id} Backing", flush=True)
-            backing = split_track(audio, args, keep_lead=True)
-            print(f"KTV_STAGE {video_id} Vocal matching", flush=True)
-        return backing.with_name("lead-vocal.flac")
-
-    def verify_timing(source):
-        if model is None:
-            return None, ""
-        return retime_lyrics(source, vocals(), duration, model, job)
-
     def align_reference(reference, track, source):
         label, text, credited, url, cover_reference = reference
         print(f"{video_id}: estimating {label} lyric timing on {source}.", flush=True)
-        result = transcribe_lines(text, track, duration, model, job, args.nextfire)
+        result = transcribe_lines(text, track, duration, model, job, getattr(args, "nextfire", None))
         if result is None:
             print(f"{video_id}: alignment on {source} did not match enough of the {label} lyrics.", flush=True)
             return None
@@ -378,59 +370,68 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
         content = lyric.read_text(encoding="utf-8-sig")
         lines = plain_lines(content)
         if not lines:
-            parse_lrc(content)
-            return title, artist or "", lyric, None
+            lines = candidate_lines(content)
     else:
-        title, artist, candidates, verify_artist, reference_aliases, allow_romaji = recording_candidates(
-            video_id, metadata, duration, override, job, model)
-        try:
-            lyric = matched_lyrics(candidates, artist, duration, override.get("candidate"),
-                                   job / "source.lrc", verify_timing,
-                                   verify_artist=verify_artist or cover)
-        except LyricsNeeded as error:
-            print(f"KTV_LYRICS {video_id} {getattr(error, 'diagnostic', 'timed-miss')}", flush=True)
-            print(f"{video_id}: {error}. Checking published lyrics for Whisper timing.", flush=True)
-            lyric = None
-        if lyric is not None:
-            return title, artist or "", lyric, backing
+        title, artist, candidates, reference_aliases, allow_romaji = recording_candidates(
+            video_id, metadata, duration, override, model)
+        if override.get("candidate") is not None:
+            try:
+                candidates = [get_json(f"https://lrclib.net/api/get/{int(override['candidate'])}")]
+            except HTTPError as error:
+                if error.code != 404:
+                    raise
+                candidates = []
+        else:
+            cached = job / "source.lrc"
+            if cached.is_file():
+                try:
+                    lines = candidate_lines(cached.read_text(encoding="utf-8-sig"))
+                except ValueError:
+                    print(f"{video_id}: ignoring invalid cached lyrics.", flush=True)
+        if not lines and not any(entry.get("syncedLyrics") for entry in candidates):
+            print(f"KTV_LYRICS {video_id} no-timing", flush=True)
 
     failure = None
     if model is not None:
-        references = timing_references(
-            title, artist, duration, override.get("utaten_url", ""),
-            candidates, reference_aliases, allow_romaji, lines)
-        attempted = []
+        url = override.get("utaten_url", "")
         available = set()
         tried = set()
-        regular = ((*reference, cover and reference[0] == "UtaTen" and not override.get("utaten_url"))
-                   for reference in references)
-        fallback = video_lyric_references(title, artist, video_aliases, cover)
-        for reference in chain(regular, fallback):
-            label, text, *_ = reference
-            if not text:
-                continue
-            available.add(label)
-            key = tuple(text)
-            if key in tried:
-                continue
-            tried.add(key)
-            attempted.append(reference)
-            accepted = align_reference(reference, audio, "original mix")
-            if accepted is not None:
-                return accepted
+        stem = None
+        for published in (True, False):
+            references = (published_references(title, artist, duration, url, candidates,
+                                               reference_aliases, allow_romaji) if published else
+                          candidate_references(candidates, lines, artist, provided))
+            regular = ((*ref, cover and published and not url) for ref in references)
+            fallback = video_lyric_references(title, artist, video_aliases, cover, published=published)
+            attempted = []
+            for label, text, credit, page, is_cover in chain(regular, fallback):
+                if not published:
+                    text = [RUBY.sub(r"\1", line) for line in text]
+                if not text:
+                    continue
+                available.add(label)
+                key = tuple(text)
+                if key in tried:
+                    continue
+                tried.add(key)
+                reference = label, text, credit, page, is_cover
+                attempted.append(reference)
+                accepted = align_reference(reference, audio, "original mix")
+                if accepted is not None:
+                    return accepted
+            if attempted:
+                if stem is None:
+                    stem = full_vocal_track(audio)
+                for reference in attempted:
+                    accepted = align_reference(reference, stem, "full-vocal stem")
+                    if accepted is not None:
+                        return accepted
         failure = ("the lyric text we found did not match the vocals" if available
                    else "we couldn't find published lyrics or verified subtitles")
         if not provided:
             for provider in ("UtaTen", "LRCLIB"):
                 if provider not in available:
                     print(f"KTV_LYRICS {video_id} missing-{provider}", flush=True)
-        if attempted:
-            print(f"{video_id}: original mix alignment exhausted. Trying full vocals.", flush=True)
-            stem = full_vocal_track(audio)
-            for reference in attempted:
-                accepted = align_reference(reference, stem, "full-vocal stem")
-                if accepted is not None:
-                    return accepted
     else:
         print(f"KTV_LYRICS {video_id} no-model", flush=True)
 
@@ -444,47 +445,10 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
     raise error
 
 
-def matched_lyrics(candidates, artist, duration, candidate, lyric, verify_timing, *, verify_artist=False):
-    if lyric.is_file():
-        try:
-            parse_lrc(lyric.read_text(encoding="utf-8-sig"))
-        except ValueError:
-            pass
-        else:
-            return lyric
-    if candidate is not None:
-        try:
-            candidates = [get_json(f"https://lrclib.net/api/get/{int(candidate)}")]
-        except HTTPError as error:
-            if error.code != 404:
-                raise
-            candidates = []
-    timed = [entry for entry in candidates if entry.get("syncedLyrics")]
-    diagnostic = "invalid-timing" if timed else "no-timing"
-    checked = set()
-    for entry in timed[:3]:
-        synced = entry.get("syncedLyrics")
-        key = (synced, entry.get("duration"))
-        if key in checked:
-            continue
-        checked.add(key)
-        try:
-            parse_lrc(synced)
-        except ValueError:
-            continue
-        unique_artist = len({credit_key(item.get("artistName") or "") for item in timed}) == 1
-        if verify_artist or abs((entry.get("duration") or 0) - duration) > 2 or not (artist or unique_artist or candidate):
-            synced, detail = verify_timing(synced)
-            if not synced:
-                diagnostic = "unverified-timing"
-                continue
-            print(f"LRCLIB candidate {entry['id']}: {detail}", flush=True)
-        save_json(lyric, synced)
-        print(f"Using LRCLIB candidate {entry['id']}", flush=True)
-        return lyric
-    error = LyricsNeeded("No usable timed LRC matched the recording")
-    error.diagnostic = diagnostic
-    raise error
+def candidate_lines(source):
+    """Discard untrusted timestamps and pronunciations before matching the recording."""
+    return [RUBY.sub(r"\1", "".join(part for _, _, part in cue.segments))
+            for cue in parse_lrc(source)]
 
 
 def subtitle_lyrics(video_id, duration, title, artist, override, job):
@@ -640,6 +604,18 @@ def replay(video_id, override, job):
     return {"id": video_id, "status": "rendered", "video": str(video)}
 
 
+def verified_readings(source, job):
+    """Fill gaps without a second search or trusting a prior ruby file."""
+    import pykakasi
+
+    annotated = furigana.annotate_lrc(source, pykakasi.kakasi())
+    if not furigana.preserves_lyrics(annotated, furigana.signature(source)):
+        raise ValueError("Dictionary annotation changed verified lyrics or timing")
+    output = job / "verified-readings.lrc"
+    save_json(output, annotated)
+    return output
+
+
 def process(video_id, args, override, job):
     state = job / ("upload-" + args.channel + ".json") if args.channel else None
     pending = state.with_suffix(".replacement.json") if state else None
@@ -669,12 +645,14 @@ def process(video_id, args, override, job):
     text = lyric.read_text(encoding="utf-8-sig")
     parse_lrc(text)
     print(f"KTV_STAGE {video_id} Readings", flush=True)
-    if KANA.search(text):
+    if KANA.search(text) and lyric == job / "transcription-draft.lrc":
+        lyric = verified_readings(text, job)
+    elif KANA.search(text):
         utaten_url = override.get("utaten_url") or attribution.get("cover_lyric_url", "")
         refresh = override.get("refresh_ruby", True)
         ruby_key = hashlib.sha256(file_digest(lyric) + json.dumps(
             [title, artist, utaten_url, refresh], ensure_ascii=False).encode("utf-8")).hexdigest()
-        ruby = job / f"ruby-v4-{ruby_key}.lrc"
+        ruby = job / f"ruby-v5-{ruby_key}.lrc"
         if not ruby.is_file():
             inputs = ["--utaten-url", utaten_url] if utaten_url else []
             if not refresh:

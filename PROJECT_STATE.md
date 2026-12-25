@@ -12,6 +12,10 @@ fresh lead format, search budget, evidence and refresh semantics. Keep
 leads and raw results out of prompts and Git. No scheduled research or
 worker consumption yet. Preview #67 deployed at 5287c5e.
 
+## Recording verification (#69)
+
+UtaTen text and ruby go through Whisper on the mix, then full vocals, before LRC candidates. Rebuild line timing from the recording even for supplied or cached LRC. Only the audio/model/language transcript cache can skip transcription. Rebuild Japanese draft readings locally without a second UtaTen lookup. AliVe regression in tests/test_lyric_fallback.py uses authored lines, mock pages and transcript words to check 2人, 1人, nonliteral ruby and romaji. Existing upload receipts still prevent duplicate publishing.
+
 ## Discovery preview (#67)
 
 Keep catalogue state on the PC in work/discovery.sqlite3. Start fresh curator
@@ -28,8 +32,8 @@ Automatic discovery remains a separate milestone.
 
 ## Full-vocal lyric fallback (#65)
 
-Plain references run on the original mix first. Only after those candidates
-fail does the GPU client generate a cacheable full-vocal stem for a retry.
+Within each reference tier, try the original mix first. The GPU client can
+generate a cacheable full-vocal stem for the retry.
 Provision the pinned model pair on the Windows GPU client before deployment.
 The local review for 自分勝手Dazzling uses the recovered line timing with the
 original soundtrack. See the issue for acceptance checks.
@@ -59,7 +63,7 @@ The default is Mel-Band via the Windows GPU client (#58, #59). Oracle CPU infere
 - The private dashboard joins failed backlog attempts with retained repair workspaces and automatic retry requests. Repair preparation and verification times come from the saved receipts.
 - Issue #56 adds dashboard comment links. Normal intake scans recover host videos for older requests without extra API calls.
 - Issue #57 records lyric fallback diagnostics in the worker journal. The monitor replays retained events once for v3 history. While the rolling debugger run limit is full, a second processing error pauses the song until the next slot. Upload receipts remain eligible for confirmation.
-- When timed LRCLIB fails, batch.timing_references supplies UtaTen then plain LRCLIB lyrics to Faster Whisper. Verified Japanese subtitles come last. A supplied untimed lyrics file goes to Whisper first. Topic fallback can recover a unique native title from bilingual LRCLIB listings with matching artist, duration and full subtitle. Vocal verification still applies.
+- Verified Japanese subtitles remain the final automatic fallback. Topic fallback can recover a unique native title from bilingual LRCLIB listings with matching artist, duration and full subtitle. Vocal verification still applies.
 
 - Issue #61 adds alternate lyric searches for decorated titles and recognizable covers. The vocal fallback tries UtaTen pages in search order and advances after a failed match, even if the title or artist differs. The upload receipt carries the cover lyric credit into the request reply. Set `KTV_SERPAPI_KEY` in the private worker environment to enable Google search results through SerpApi.
 

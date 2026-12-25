@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 import re
 
-from ktv import INLINE, LINE, RUBY, parse_lrc
+from ktv import INLINE, LINE, RUBY, japanese_tokenizer, parse_lrc
 from utaten import reference
 
 
@@ -30,7 +30,26 @@ def annotate_token(text: str, reading: str) -> str:
     return "".join(result)
 
 
+def numeric_readings(text):
+    if re.search(r"\d[一-鿿]", text) and (tokenizer := japanese_tokenizer()):
+        for word in tokenizer.tokenize(text):
+            base = word.surface()
+            reading = as_hiragana(word.reading_form())
+            if re.fullmatch(r"\d+[一-鿿]+", base) and re.fullmatch("[ぁ-ゖー]+", reading):
+                yield word.begin(), word.end(), reading
+
+
 def annotate_chunk(text, converter):
+    chunks = []
+    cursor = 0
+    for start, end, reading in numeric_readings(text):
+        chunks.extend((dictionary_chunk(text[cursor:start], converter),
+                       f"｜{text[start:end]}《{reading}》"))
+        cursor = end
+    return "".join(chunks) + dictionary_chunk(text[cursor:], converter)
+
+
+def dictionary_chunk(text, converter):
     tokens = converter.convert(text)
     if "".join(token["orig"] for token in tokens) != text:
         return text

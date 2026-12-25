@@ -17,7 +17,7 @@ class TopicTests(unittest.TestCase):
 
     @patch("lookup.yt_dlp_args", return_value=[])
     @patch("lookup.subprocess.run")
-    @patch("batch.whisper_model", return_value=None)
+    @patch("batch.whisper_model", return_value="model")
     @patch("batch.lookup_song", return_value=(
         dict(title="Lake", artist="Cloud", channel="Cloud - Topic"), None))
     @patch("batch.lyric_candidates")
@@ -27,24 +27,26 @@ class TopicTests(unittest.TestCase):
         run.return_value.stdout = json.dumps(dict(id="source", track="湖", channel="雲 - Topic"))
         lrc = "[00:01.00]青い小舟を描く\n[00:05.00]朝の波に浮かべる"
         search.side_effect = [[], [dict(id=1, duration=90, syncedLyrics=lrc, artistName="雲")]]
-        result = batch.timed_lyrics("source", None, 90, None, {}, Path("fixture"))
+        with patch("batch.vocal_lyric_pages", return_value=[]), patch("batch.transcribe_lines", return_value=lrc):
+            result = batch.timed_lyrics("source", None, 90, None, {}, Path("fixture"))
         self.assertIn("youtube:lang=ja", run.call_args.args[0])
         search.assert_called_with("湖", "雲")
         self.assertEqual(result[:2], ("湖", "雲"))
-        save.assert_called_once_with(Path("fixture/source.lrc"), lrc)
+        save.assert_called_once_with(Path("fixture/transcription-draft.lrc"), lrc)
 
     @patch("batch.whisper_model", return_value=None)
     @patch("batch.lookup_song", return_value=(
         dict(title="Lake", artist="Cloud", channel="Cloud - Topic"), None))
     @patch("batch.lyric_candidates", return_value=[])
-    @patch("batch.music_video_credits")
+    @patch("batch.music_video_credits", return_value=("Lake", None))
     @patch("pathlib.Path.is_file", return_value=True)
     @patch("pathlib.Path.read_text", return_value="[00:01.00]Moon above the lake")
     def test_cached_repeat(self, read, exists, credits, search, song, model):
-        for _ in range(2):
-            result = batch.timed_lyrics("source", None, 90, None, {}, Path("fixture"))
-            self.assertEqual(result[2], Path("fixture/source.lrc"))
-        credits.assert_not_called()
+        with patch("batch.subtitle_lyrics", return_value=None):
+            for _ in range(2):
+                with self.assertRaises(batch.LyricsNeeded):
+                    batch.timed_lyrics("source", None, 90, None, {}, Path("fixture"))
+        self.assertEqual(credits.call_count, 2)
 
     @patch("batch.whisper_model", return_value="model")
     @patch("batch.lookup_song", return_value=(
@@ -53,22 +55,17 @@ class TopicTests(unittest.TestCase):
     @patch("batch.music_video_credits", return_value=("Lake", None))
     @patch("batch.save_json")
     @patch("batch.split_track", return_value=Path("fixture/backing.flac"))
-    @patch("batch.retime_lyrics")
+    @patch("batch.transcribe_lines")
     @patch("pathlib.Path.is_file", return_value=False)
     def test_title_only_requires_vocal_match(self, exists, verify, split, save, credits, search, song, model):
         lrc = "[00:01.00]Silver shore"
         search.side_effect = [[], [dict(id=2, duration=90, syncedLyrics=lrc, artistName="雲 × 空")]]
-        verify.return_value = (lrc, "verified")
-        batch.timed_lyrics("source", None, 90, None, {}, Path("fixture"))
+        verify.return_value = lrc
+        with patch("batch.vocal_lyric_pages", return_value=[]):
+            batch.timed_lyrics("source", None, 90, None, {}, Path("fixture"))
         search.assert_called_with("Lake", "")
         verify.assert_called_once()
-        save.assert_called_once_with(Path("fixture/source.lrc"), lrc)
-        save.reset_mock()
-        with self.assertRaises(batch.LyricsNeeded):
-            batch.matched_lyrics([dict(id=2, duration=90, syncedLyrics=lrc)], "Cloud",
-                                 90, None, Path("fixture/source.lrc"),
-                                 lambda _: (None, "mismatch"), verify_artist=True)
-        save.assert_not_called()
+        save.assert_called_once_with(Path("fixture/transcription-draft.lrc"), lrc)
 
     @patch("batch.whisper_model", return_value="model")
     @patch("batch.lookup_song", return_value=(
@@ -76,14 +73,13 @@ class TopicTests(unittest.TestCase):
     @patch("batch.music_video_credits", return_value=("湖", "雲"))
     @patch("batch.lyric_candidates")
     @patch("batch.split_track", return_value=Path("fixture/backing.flac"))
-    @patch("batch.retime_lyrics", return_value=(None, "mismatch"))
     @patch("batch.subtitle_lyrics", return_value=None)
     @patch("batch.vocal_lyric_pages")
     @patch("batch.transcribe_lines")
     @patch("batch.save_json")
     @patch("pathlib.Path.is_file", return_value=False)
     def test_topic_aliases_need_vocals(self, exists, save, transcribe, lines, subtitles,
-                                       verify, split, search, credits, song, model):
+                                       split, search, credits, song, model):
         wrong = "[00:01.00]A boat of paper"
         search.side_effect = [[], [], [], [
             dict(id=3, duration=90, syncedLyrics=wrong, plainLyrics="A boat of paper")]]
@@ -93,7 +89,6 @@ class TopicTests(unittest.TestCase):
         job = Path("fixture")
         result = batch.timed_lyrics("source", None, 90, SimpleNamespace(nextfire=None), {}, job)
         search.assert_called_with("Lake", "Cloud")
-        verify.assert_called_once()
         lines.assert_called_with("湖", "雲", allow_romaji=False)
         transcribe.assert_called_once_with(verse, None, 90, "model", job, None)
         subtitles.assert_not_called()
@@ -230,10 +225,9 @@ class BilingualTitleTests(unittest.TestCase):
         with patch("batch.lyric_candidates", return_value=[]), \
              patch("batch.music_video_credits", return_value=(title, None)), \
              patch("pathlib.Path.is_file", return_value=False):
-            result = batch.recording_candidates("source", metadata, 90, {}, Path("fixture"), "model")
+            result = batch.recording_candidates("source", metadata, 90, {}, "model")
         self.assertEqual([entry["id"] for entry in result[2]], [1, 2])
-        self.assertTrue(result[3])
-        self.assertIn((native, "Cloud"), result[4])
+        self.assertIn((native, "Cloud"), result[3])
         fetch.return_value.append(dict(row, trackName=f"星 - Silver Dawn - - {title}"))
         self.assertEqual(batch.subtitle_candidates(title, "Cloud", 90), [])
 

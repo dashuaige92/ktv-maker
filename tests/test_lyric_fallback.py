@@ -5,6 +5,9 @@ import unittest
 from unittest.mock import patch
 
 import batch
+import interleaved
+import furigana
+import pykakasi
 import lyric_timing
 import utaten
 
@@ -80,10 +83,14 @@ class LyricFallbackTests(unittest.TestCase):
 
     def test_timed_then_cached(self):
         self.entries[0]["syncedLyrics"] = self.timed
-        self.assertEqual(self.lookup()[2], self.job / "source.lrc")
+        self.utaten.return_value = []
+        self.transcribe.return_value = self.timed
+        self.assertEqual(self.lookup()[2], self.job / "transcription-draft.lrc")
         self.entries.clear()
-        self.assertEqual(self.lookup()[2], self.job / "source.lrc")
-        self.utaten.assert_not_called()
+        (self.job / "source.lrc").write_text(self.timed, encoding="utf-8")
+        self.assertEqual(self.lookup()[2], self.job / "transcription-draft.lrc")
+        self.assertEqual(self.utaten.call_count, 2)
+        self.assertEqual(self.transcribe.call_count, 2)
         self.split.assert_not_called()
         self.subtitles.assert_not_called()
 
@@ -95,12 +102,12 @@ class LyricFallbackTests(unittest.TestCase):
         self.subtitles.assert_not_called()
 
     def test_plain_after_rejected_utaten_uses_mix(self):
-        self.transcribe.side_effect = [None, self.timed]
+        self.transcribe.side_effect = [None, None, self.timed]
         self.assertEqual(self.lookup()[2], self.job / "transcription-draft.lrc")
         self.assertEqual([call.args[0] for call in self.transcribe.call_args_list],
-                         [["The lake is still"], self.plain])
+                         [["The lake is still"], ["The lake is still"], self.plain])
         self.split.assert_not_called()
-        self.full_vocals.assert_not_called()
+        self.full_vocals.assert_called_once_with(self.audio)
         self.subtitles.assert_not_called()
 
     def test_rejected_page_advances_to_next_search_result(self):
@@ -130,15 +137,15 @@ class LyricFallbackTests(unittest.TestCase):
     def test_duplicate_plain_attempted_once_before_subtitles(self):
         self.assertEqual(self.lookup()[2], self.subtitles.return_value)
         self.assertEqual([call.args[1] for call in self.transcribe.call_args_list],
-                         [self.audio, self.audio, self.stem, self.stem])
+                         [self.audio, self.stem, self.audio, self.stem])
         self.subtitles.assert_called_once()
 
     def test_full_vocals_retried_in_reference_order_after_mix_fails(self):
         self.transcribe.side_effect = [None, None, None, self.timed]
         self.assertEqual(self.lookup()[2], self.job / "transcription-draft.lrc")
         self.assertEqual([call.args[:2] for call in self.transcribe.call_args_list],
-                         [(["The lake is still"], self.audio), (self.plain, self.audio),
-                          (["The lake is still"], self.stem), (self.plain, self.stem)])
+                         [(["The lake is still"], self.audio), (["The lake is still"], self.stem),
+                          (self.plain, self.audio), (self.plain, self.stem)])
         self.full_vocals.assert_called_once_with(self.audio)
         self.split.assert_not_called()
         self.subtitles.assert_not_called()
@@ -153,15 +160,81 @@ class LyricFallbackTests(unittest.TestCase):
         self.split.assert_not_called()
         self.subtitles.assert_called_once()
 
-    def test_supplied_untimed_lrc_uses_whisper_first(self):
+    def test_supplied_untimed_lrc_uses_whisper_after_publisher_miss(self):
         source = self.job / "input.lrc"
         source.write_text("[ti:Lake]\n" + "\n".join(self.plain), encoding="utf-8")
         self.override["lyrics"] = source
+        self.utaten.return_value = []
         self.transcribe.side_effect = lyric_timing.transcribe_lines
         words = [(start, start + 2, line) for start, line in zip((1, 5, 9), self.plain)]
         with patch("lyric_timing.transcript", return_value=words) as whisper:
             draft = self.lookup()[2]
         whisper.assert_called_once_with(self.audio, "model", self.job, False)
         self.assertEqual(len(batch.parse_lrc(draft.read_text(encoding="utf-8"))), 3)
-        self.utaten.assert_not_called()
+        self.utaten.assert_called_once()
         self.subtitles.assert_not_called()
+
+    def test_alive_alia_publisher_and_recording_beat_all_lrc_paths(self):
+        # Authored lines exercise the two reported counter positions and a nonliteral reading.
+        self.override.update(title="AliVe", artist="AliA", refresh_ruby=False)
+        wrong = "[00:01.00]2｜人《にん》でまちがい\n[00:04.00]1｜人《にん》でまちがい"
+        self.entries[0]["syncedLyrics"] = wrong
+        page = ('<div class="hiragana"><ruby>2人<rt>ふたり</rt></ruby>でうたう<br>'
+                '<span class="ruby"><span class="rb">1人</span><span class="rt">ひとり</span></span>'
+                'でえがく<br><ruby>宇宙<rt>そら</rt></ruby>にとどけ</div>')
+        words = [(22.75, 25, "ふたりでうたう"), (61.81, 64, "ひとりでえがく"), (70, 72, "そらにとどけ")]
+        self.transcribe.side_effect = lyric_timing.transcribe_lines
+        source = self.job / "source.lrc"
+        with (patch.object(batch, "vocal_lyric_pages", utaten.vocal_lyric_pages),
+              patch.object(utaten, "search_lyric_pages", return_value=["https://utaten.com/lyric/ja123/"]),
+              patch.object(utaten, "fetch", return_value=page),
+              patch("lyric_timing.transcript", return_value=words) as whisper):
+            for mode in ("fresh", "cached", "provided"):
+                if mode == "cached":
+                    self.entries.clear()
+                    source.write_text(wrong, encoding="utf-8")
+                if mode == "provided":
+                    self.override["lyrics"] = source
+                result = self.lookup()[2].read_text(encoding="utf-8")
+                (self.job / "verified-readings.lrc").write_text(wrong, encoding="utf-8")
+                final = batch.verified_readings(result, self.job).read_text(encoding="utf-8")
+                guide = ["".join(interleaved.romanize(cue)) for cue in batch.parse_lrc(final)]
+                self.assertIn("futari", guide[0])
+                self.assertIn("hitori", guide[1])
+                self.assertIn("sora", guide[2])
+                self.assertIn("[00:22.750]｜2人《ふたり》でうたう", final)
+                self.assertIn("[01:01.810]｜1人《ひとり》でえがく", final)
+                self.assertIn("｜宇宙《そら》", final)
+                self.assertNotIn("にん", final)
+            self.assertEqual(whisper.call_count, 3)
+            self.assertEqual(source.read_text(encoding="utf-8"), wrong)
+
+    def test_cached_ruby_removed_and_recording_resolves_nonliteral_reading(self):
+        self.entries.clear()
+        self.utaten.return_value = []
+        self.transcribe.side_effect = lyric_timing.transcribe_lines
+        source = self.job / "source.lrc"
+        source.write_text("[00:01.00]きらめく｜宇宙《うちゅう》をみてる", encoding="utf-8")
+        with patch("lyric_timing.transcript", return_value=[(5, 8, "きらめくそらをみてる")]):
+            result = self.lookup()[2].read_text(encoding="utf-8")
+        self.assertIn("[00:05.000]きらめく｜宇宙《そら》をみてる", result)
+        with patch("lyric_timing.transcript", return_value=[]):
+            self.assertEqual(self.lookup()[2], self.subtitles.return_value)
+
+    def test_alive_counter_fallback_preserves_verified_ruby(self):
+        result = furigana.annotate_lrc("[00:01.00]2人で１人と｜2人《ぼくら》", pykakasi.kakasi())
+        self.assertEqual(result, "[00:01.00]｜2人《ふたり》で｜１人《ひとり》と｜2人《ぼくら》\n")
+
+    def test_alive_split_transcript_and_kana_agree(self):
+        for words in ([(1, 2, "2"), (2, 3, "人"), (3, 4, "で")], [(1, 4, "ふたりで")]):
+            rows, coverage = lyric_timing.word_anchors(["2人で"], words, True)
+            self.assertEqual(coverage, 1)
+            self.assertEqual(rows[0][0], 1)
+
+    def test_pinned_candidate_cannot_skip_vocals(self):
+        self.override["candidate"] = 123
+        self.utaten.return_value = []
+        with patch("batch.get_json", return_value=dict(id=123, duration=90, syncedLyrics=self.timed)):
+            self.assertEqual(self.lookup()[2], self.subtitles.return_value)
+        self.assertEqual([call.args[1] for call in self.transcribe.call_args_list],
+                         [self.audio, self.stem])

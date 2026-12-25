@@ -5,10 +5,10 @@ import hashlib
 import json
 from pathlib import Path
 import re
-from statistics import median
 import unicodedata
 
-from ktv import INLINE, KANA, LINE, METADATA, RUBY, file_digest, parse_lrc, stamp_ms
+from furigana import numeric_readings
+from ktv import KANA, LINE, METADATA, RUBY, file_digest, parse_lrc
 from subtitle_lyrics import stamp
 from upload import save_json
 
@@ -19,12 +19,12 @@ def plain_lines(text):
     return lines if len(lines) >= 3 and not any(LINE.match(line) for line in lines) else []
 
 
-def join_date_words(words):
-    """Keep Japanese date numerals and their counters together for reading conversion."""
+def join_counter_words(words):
+    """Keep Japanese numerals and their counters together for reading conversion."""
     joined = []
     for start, end, text in words:
         if (joined and re.fullmatch(r"[1-9一二三四五六七八九]", joined[-1][2].strip())
-                and text.strip() in {"月", "日"}):
+                and text.strip() in {"月", "日", "人"}):
             previous_start, _, numeral = joined.pop()
             joined.append((previous_start, end, numeral.strip() + text.strip()))
         else:
@@ -32,15 +32,49 @@ def join_date_words(words):
     return joined
 
 
+def recording_readings(lines, words):
+    """Use literal kana only where a unique surrounding phrase identifies the word."""
+    transcript_text = "".join(text.strip() for _, _, text in words)
+    result = []
+    for line in lines:
+        def resolve(match):
+            if RUBY.fullmatch(match[0]):
+                return match[0]
+            left = line[:match.start()][-5:]
+            right = line[match.end():][:5]
+            if min(len(left), len(right)) < 3 or "《" in left + right or "》" in left + right:
+                return match[0]
+            pattern = re.escape(left) + r"([ぁ-ゖァ-ヺー]{1,10})" + re.escape(right)
+            hits = re.findall(pattern, transcript_text)
+            if len(hits) == 1:
+                return f"｜{match[0]}《{hits[0]}》"
+            return match[0]
+
+        result.append(re.sub(RUBY.pattern + r"|\d*[一-鿿々]+", resolve, line))
+    return result
+
+
 def word_anchors(lines, words, japanese):
+    spoken = _word_anchors(lines, words, japanese)
+    if japanese and any(RUBY.search(line) for line in lines):
+        # Whisper may transcribe the written kanji instead of spelling out the sound.
+        surface = _word_anchors([RUBY.sub(r"\1", line) for line in lines], words, japanese)
+        if surface[1] > spoken[1]:
+            return surface
+    return spoken
+
+
+def _word_anchors(lines, words, japanese):
     if japanese:
         from pykakasi import kakasi
         converter = kakasi()
-        words = join_date_words(words)
+        words = join_counter_words(words)
 
     def normalize(text):
-        text = unicodedata.normalize("NFKC", RUBY.sub(r"\1", text)).casefold()
+        text = unicodedata.normalize("NFKC", RUBY.sub(r"\2" if japanese else r"\1", text)).casefold()
         if japanese:
+            for start, end, reading in reversed(list(numeric_readings(text))):
+                text = text[:start] + reading + text[end:]
             text = re.sub(r"(?<!\d)([1-9])(?=[月日])",
                           lambda match: "一二三四五六七八九"[int(match[1]) - 1], text)
             text = "".join(part["hira"] for part in converter.convert(text))
@@ -131,6 +165,8 @@ def transcript(vocals, model, job, japanese):
 def transcribe_lines(lines, vocals, duration, model, job, nextfire=None):
     japanese = any(KANA.search(line) for line in lines)
     words = transcript(vocals, model, job, japanese)
+    if japanese:
+        lines = recording_readings(lines, words)
     result = match_lines(lines, words, duration, japanese)
     if result is None and japanese and nextfire:
         result = acoustic_line_timing(lines, words, vocals, Path(nextfire), duration)
@@ -156,7 +192,7 @@ def acoustic_line_timing(lines, words, vocals, model, duration):
     profile = LANGUAGES["ja-en"]
     tokens, boundaries = [], [0]
     for line in lines:
-        surface = RUBY.sub(r"\1", line)
+        surface = RUBY.sub(r"\2", line)
         reading = profile.read(surface, config.g2p_backend)
         labels, _, _ = profile.target({"text": surface, "reading": reading.text,
                                        "surface_spans": reading.spans}, vocab)
@@ -201,40 +237,3 @@ def acoustic_line_timing(lines, words, vocals, model, duration):
         return lrc if len(parse_lrc(lrc)) == len(lines) else None
     except ValueError:
         return None
-
-
-def retime_lyrics(source, vocals, duration, model, job):
-    cues = parse_lrc(source)
-    lines = ["".join(segment[2] for segment in cue.segments) for cue in cues]
-    japanese = any(KANA.search(line) for line in lines)
-    words = transcript(vocals, model, job, japanese)
-    anchors, _ = word_anchors(lines, words, japanese)
-    offsets = [(i, round(anchor[0] * 1000) - cue.start)
-               for i, (anchor, cue) in enumerate(zip(anchors, cues))
-               if anchor is not None and anchor[2] >= 0.7 and anchor[3] <= 1]
-    if len(offsets) >= 6:
-        shift = round(median(delta for _, delta in offsets))
-        agreeing = [i for i, delta in offsets if abs(delta - shift) <= 1200]
-        thirds = {3 * i // len(lines) for i in agreeing}
-        if len(agreeing) >= max(6, 0.75 * len(offsets)) and len(thirds) == 3:
-            def moved(match):
-                value = stamp(max(0, stamp_ms(match) + shift))
-                return "<" + value[1:-1] + ">" if match[0].startswith("<") else value
-
-            shifted = "\n".join(INLINE.sub(moved, LINE.sub(moved, line))
-                                if LINE.match(line) else line for line in source.splitlines()) + "\n"
-            try:
-                parsed = parse_lrc(shifted, audio_end_ms=round(duration * 1000))
-                if len(parsed) == len(cues) and parsed[-1].end <= round(duration * 1000):
-                    final = anchors[-1]
-                    if (final is not None and final[2] >= 0.6
-                            and abs(final[0] * 1000 - parsed[-1].start) <= 1200
-                            and parsed[-1].end == round(duration * 1000)
-                            and not INLINE.search(shifted)):
-                        end = round(final[1] * 1000)
-                        if parsed[-1].start + 10 <= end < parsed[-1].end:
-                            shifted += stamp(end) + "\n"
-                    return shifted, f"verified a {shift / 1000:+.2f}s offset"
-            except ValueError:
-                pass
-    return match_lines(lines, words, duration, japanese), "regenerated timestamps for this recording"
