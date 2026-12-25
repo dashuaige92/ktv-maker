@@ -24,7 +24,7 @@ from lookup import music_video_credits, credit_key, get_json, lookup_song, lyric
 from lyric_timing import plain_lines, transcribe_lines
 from subtitle_lyrics import caption_lrc
 from upload import DEFAULT_VISIBILITY, VISIBILITIES, save_json
-from utaten import normalized, romanized_title_matches, vocal_lyric_pages
+from utaten import ConfirmedLyrics, normalized, romanized_title_matches, vocal_lyric_pages
 
 
 ROOT = Path(__file__).resolve().parent
@@ -415,6 +415,15 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
                     continue
                 tried.add(key)
                 reference = label, text, credit, page, is_cover
+                if isinstance(text, ConfirmedLyrics):
+                    # Whisper supplies timing only. Never substitute another lyric.
+                    for track, source in ((audio, "original mix"), (None, "full-vocal stem")):
+                        accepted = align_reference(reference, track or stem or full_vocal_track(audio), source)
+                        if accepted is not None:
+                            return accepted
+                    error = LyricsNeeded("Confirmed UtaTen lyrics need timing review: " + page)
+                    error.public_reason = "we found the UtaTen lyrics but could not align them to the recording"
+                    raise error
                 attempted.append(reference)
                 accepted = align_reference(reference, audio, "original mix")
                 if accepted is not None:
@@ -439,6 +448,11 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
         print(f"{video_id}: No usable Whisper timing. Trying Japanese subtitles.", flush=True)
         lyric = subtitle_lyrics(video_id, duration, title, artist or "", override, job)
         if lyric is not None:
+            if model is None and any(isinstance(text, ConfirmedLyrics)
+                    for _, text, _, _ in published_references(
+                        title, artist, duration, override.get("utaten_url", ""), candidates,
+                        reference_aliases, allow_romaji)):
+                raise LyricsNeeded("Confirmed UtaTen lyrics need timing review without Whisper")
             return title, artist or "", lyric, backing
     error = LyricsNeeded("No usable timing from timed LRC, published lyrics with Whisper, or verified subtitles.")
     error.public_reason = failure

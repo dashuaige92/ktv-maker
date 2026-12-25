@@ -119,7 +119,7 @@ class LyricFallbackTests(unittest.TestCase):
                     f'<a href="/artist/42/"><span itemprop="name">{artist}</span></a>'
                     '<div class="hiragana">' + "<br>".join(lines) + "</div>")
 
-        pages = {first: page("Lake", "Cloud", ["Thunder breaks the silence", "Find a place to hide"]),
+        pages = {first: page("Another Lake", "Cloud", ["Thunder breaks the silence", "Find a place to hide"]),
                  second: page("Blue Lake", "Cloud Harbor", self.plain)}
         self.transcribe.side_effect = lyric_timing.transcribe_lines
         words = [(start, start + 2, line) for start, line in zip((1, 5, 9), self.plain)]
@@ -132,6 +132,21 @@ class LyricFallbackTests(unittest.TestCase):
                 self.assertIn(self.plain[0], draft.read_text(encoding="utf-8"))
         self.assertEqual([call.args[0] for call in fetch.call_args_list], [first, second] * 2)
         self.assertEqual(self.transcribe.call_count, 4)
+        self.subtitles.assert_not_called()
+
+    def test_confirmed_page_requires_timing_review_even_with_cached_lrc(self):
+        (self.job / "source.lrc").write_text(self.timed)
+        page = ('<h2 class="newLyricTitle__main">Lake</h2>'
+                '<a href="/artist/42/"><span itemprop="name">Cloud</span></a>'
+                '<div class="hiragana"><ruby>空<rt>あお</rt></ruby>へ<br>月へ<br>海へ</div>')
+        with (patch.object(batch, "vocal_lyric_pages", utaten.vocal_lyric_pages),
+              patch.object(utaten, "search_lyric_pages", return_value=["other", "exact"]),
+              patch.object(utaten, "fetch", side_effect=[page.replace("Lake", "Sea"), page])):
+            with self.assertRaisesRegex(batch.LyricsNeeded, "timing review"):
+                self.lookup()
+        self.assertEqual([c.args[1] for c in self.transcribe.call_args_list], [self.audio, self.stem])
+        for call in self.transcribe.call_args_list:
+            self.assertEqual(call.args[0][0], "｜空《あお》へ")
         self.subtitles.assert_not_called()
 
     def test_duplicate_plain_attempted_once_before_subtitles(self):
@@ -149,6 +164,12 @@ class LyricFallbackTests(unittest.TestCase):
         self.full_vocals.assert_called_once_with(self.audio)
         self.split.assert_not_called()
         self.subtitles.assert_not_called()
+
+    def test_subtitles_cannot_override_confirmed_lyrics_without_whisper(self):
+        self.model.return_value = None
+        self.utaten.return_value = [(utaten.ConfirmedLyrics(self.plain), "Cloud", "fixture")]
+        with self.assertRaisesRegex(batch.LyricsNeeded, "timing review"):
+            self.lookup()
 
     def test_no_model_or_subtitles(self):
         self.model.return_value = self.subtitles.return_value = None

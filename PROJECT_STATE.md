@@ -2,6 +2,10 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## UtaTen priority (#69)
+
+An exact UtaTen title and artist match or a selected UtaTen page controls lyrics and readings. If the mix and full vocals both fail alignment, flag timing for review. Only unconfirmed search hits may be rejected in favor of recording-verified LRC candidates.
+
 ## Live discovery (#71)
 
 Oracle work/automatic.enabled gates new admissions from the ranked snapshot.

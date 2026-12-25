@@ -108,6 +108,8 @@ The installer downloads and verifies the checkpoint and YAML. Use the printed ba
 
 The Oracle worker uses KTV_GPU_REMOTE=1. It downloads audio and skips the pending song until the PC returns both FLAC files. Only the PC needs weights. Provision a dedicated key ~/.ssh/ktv-gpu whose public key on Oracle is prefixed with `restrict,command="cd /home/ubuntu/ktv-maker && .venv/bin/python gpu_bridge.py serve"`. Verify the Oracle host key in ~/.ssh/ktv-oracle.pending. Run `.venv/Scripts/python.exe gpu_bridge.py ubuntu@HOST` on the PC with FFmpeg on PATH. This client holds an outbound SSH connection and retries after disconnection. Stop with Ctrl+C. Check work/gpu-client.log for errors. Keep playlist scheduling on Oracle.
 
+An exact UtaTen title and artist match or a selected UtaTen page controls lyrics and readings. If the mix and full vocals both fail alignment, flag timing for review. Only unconfirmed search hits may be rejected in favor of recording-verified LRC candidates.
+
 Untimed published lyrics first run through Whisper and eligible whole-song
 NextFire refinement on the original mix. When none of the lyric candidates
 align, the pipeline retries those same candidates with a full-vocal stem that

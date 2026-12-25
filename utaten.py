@@ -275,6 +275,10 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
     return next(iter_lyric_pages(title, artist, url, allow_romaji=allow_romaji), ([], artist, ""))
 
 
+class ConfirmedLyrics(list):
+    """UtaTen text from a selected page or an exact song and artist match."""
+
+
 def vocal_lyric_pages(title, artist, url="", *, allow_romaji=False):
     """Yield search results for independent verification against the vocals."""
     yield from iter_lyric_pages(title, artist, url, allow_romaji=allow_romaji, verify_vocals=True)
@@ -325,6 +329,7 @@ def iter_lyric_pages(title, artist, url, *, allow_romaji, verify_vocals=False):
         urls = discover()
     matches = []
     phonetic = []
+    unconfirmed = []
     for candidate in urls:
         try:
             page = fetch(candidate)
@@ -360,7 +365,11 @@ def iter_lyric_pages(title, artist, url, *, allow_romaji, verify_vocals=False):
         credited = unescape(TAG.sub("", credit[1])).strip() if credit else ""
         if verify_vocals:
             if lines := vocal_page_lines(lyric[1]):
-                yield lines, credited, candidate
+                if url or (heading and artist and credited and same_title(heading, title)
+                           and normalized(credited) == normalized(artist)):
+                    yield ConfirmedLyrics(lines), credited, candidate
+                    return
+                unconfirmed.append((lines, credited, candidate))
             continue
         if not (heading and credit):
             continue
@@ -390,6 +399,7 @@ def iter_lyric_pages(title, artist, url, *, allow_romaji, verify_vocals=False):
             matches.append((lines, credited, candidate))
             if artist or url:
                 break
+    yield from unconfirmed
     matches = matches or phonetic
     if len(matches) == 1:
         yield matches[0]
