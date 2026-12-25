@@ -2,6 +2,12 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Live discovery (#71)
+
+Oracle work/automatic.enabled gates new admissions from the ranked snapshot.
+One at a time behind requests and playlists. PC daily research (#70) refreshes
+the snapshot. Syncing while enabled affects future public uploads.
+
 ## PC curator (#68)
 
 Run curator.py and discovery.py with the maintainer PC project root as working directory.
@@ -9,8 +15,7 @@ The live catalogue and initial curator68.json export are under its ignored work/
 Live batch used artist searches plus locally supplied YouTube Music playlist
 metadata and individual player checks. The CLI accepts artist/title leads. See README for
 fresh lead format, search budget, evidence and refresh semantics. Keep
-leads and raw results out of prompts and Git. No scheduled research or
-worker consumption yet. Preview #67 deployed at 5287c5e.
+leads and raw results out of prompts and Git.
 
 ## Recording verification (#69)
 

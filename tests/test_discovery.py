@@ -22,6 +22,40 @@ class DiscoveryTest(unittest.TestCase):
         self.db = d.open_catalogue(self.file)
         self.addCleanup(self.db.close)
 
+    def test_live_admission(self):
+        import backlog as b
+        jobs = self.root/"playlist-jobs"
+        jobs.mkdir()
+        db = b.open_db(jobs, "ch")
+        self.addCleanup(db.close)
+        d.receive(self.root, dict(version=1, revision=1, songs=[song(i) for i in range(3)]))
+        receipt = jobs/"00000000000"/"upload-ch.json"
+        receipt.parent.mkdir()
+        receipt.touch()
+
+        def admit(ready=True):
+            return d.admit(self.root, db, "ch", dict(background=ready))
+
+        self.assertFalse(admit())
+        (self.root/"automatic.enabled").touch()
+        self.assertFalse(admit(False))
+        self.assertTrue(admit())
+        self.assertFalse(admit())
+        other = b.open_db(jobs, "ch")
+        self.addCleanup(other.close)
+        item = b.claim(other, 100)
+        self.assertEqual(item["video"], "00000000001")
+        self.assertTrue(item["bulk"])
+        b.finish(other, item, "completed", url="url")
+        self.assertFalse(db.execute("SELECT 1 FROM replies").fetchone())
+        self.assertTrue(admit())
+        self.assertEqual(b.next_track(db, 100)["video"], "00000000002")
+        for name, playlist in [("list", True), ("single", False)]:
+            b.submit(db, name, "", "viewer", name, playlist)
+            row = db.execute("SELECT * FROM requests WHERE comment=?", (name,)).fetchone()
+            b.page(db, row, [name])
+            self.assertEqual(b.next_track(db, 100)["video"], name)
+
     def test_full_pool_and_budget(self):
         rows = []
         for category, target in d.TARGET.items():

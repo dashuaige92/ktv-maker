@@ -1,4 +1,4 @@
-"""Private discovery preview. No upload or request-writing path."""
+"""Ranked discovery snapshots and Oracle background admission."""
 import argparse
 from collections import Counter
 from contextlib import closing
@@ -158,6 +158,35 @@ def receive(root, data):
         tmp.replace(path)
 
 
+def admit(root, db, channel, plan):
+    """Worker lock held. Serialize the final idle check with intake."""
+    import backlog
+    if not plan["background"] or not (root/"automatic.enabled").is_file():
+        return False
+    try:
+        data = json.loads((root/"discovery-preview.json").read_bytes())
+        if data["version"] != 1 or not isinstance(data["songs"], list):
+            return False
+        videos = [youtube_id(candidate(row)["url"]) for row in data["songs"]]
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM requests WHERE phase IN ('collect','ready') LIMIT 1").fetchone():
+            return False
+        seen = {row[0] for row in db.execute("SELECT DISTINCT video FROM tracks")}
+        for video in videos:
+            receipt = root/"playlist-jobs"/video/f"upload-{channel}.json"
+            if not VIDEO.fullmatch(video) or video in seen or receipt.exists():
+                continue
+            backlog.submit(db, "auto:"+video, "", "system:auto", video)
+            request = db.execute("SELECT * FROM requests WHERE comment=?", ("auto:"+video,)).fetchone()
+            db.execute("INSERT INTO tracks(request,video) VALUES(?,?)", (request["id"], video))
+            db.execute("UPDATE requests SET phase='ready' WHERE id=?", (request["id"],))
+            return True
+    return False
+
+
 def preview(root, excluded):
     path = root/"discovery-preview.json"
     if not path.exists():
@@ -165,7 +194,7 @@ def preview(root, excluded):
     try:
         data = json.loads(path.read_bytes())
         songs = [r for r in data["songs"] if youtube_id(r["url"]) not in excluded]
-        return dict(at=data["revision"]//10**9, count=len(songs), upcoming=songs[:10],
+        return dict(live=(root/'automatic.enabled').is_file(), at=data["revision"]//10**9, count=len(songs), upcoming=songs[:10],
                     counts=Counter(r["category"] for r in songs), target=TARGET)
     except (OSError, ValueError, TypeError, KeyError):
         return None

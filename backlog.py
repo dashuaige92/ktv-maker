@@ -166,7 +166,7 @@ def next_track(db, now):
                         WHERE phase!='collect' GROUP BY author),
         pending AS (
             SELECT r.*,t.id AS track,t.video,served.last AS last_turn,
-                   (r.playlist OR EXISTS(SELECT 1 FROM requests p
+                   (r.author='system:auto' OR r.playlist OR EXISTS(SELECT 1 FROM requests p
                      WHERE p.comment=r.comment AND p.id!=r.id)) AS bundle
             FROM requests r JOIN served USING(author)
             JOIN tracks t ON t.request=r.id WHERE r.phase='ready' AND t.result IS NULL),
@@ -177,7 +177,7 @@ def next_track(db, now):
         WHERE NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='gpu:'||ranked.video)
         AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='wait:'||ranked.video
                          AND CAST(s.value AS INTEGER)>?)
-        ORDER BY bulk,last_turn,turn,id,track LIMIT 1""", (now,)).fetchone()
+        ORDER BY bulk,(author='system:auto'),last_turn,turn,id,track LIMIT 1""", (now,)).fetchone()
 
 
 def claim(db, now):

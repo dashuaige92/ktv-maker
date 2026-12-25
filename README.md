@@ -505,8 +505,12 @@ identity with the pinned host in ~/.ssh/ktv-oracle.pending (override with
 The PC remembers all observed request and job receipt source IDs, including
 failed attempts, across syncs. The single-channel preview is replaced
 atomically on Oracle only for newer revisions. Keep the PC clock synchronized.
-The private monitor shows category counts and ten upcoming songs. No worker
-claims, viewer replies, live uploads or scheduled tasks are created.
+The private monitor shows category counts and ten upcoming songs. On Oracle, touch work/automatic.enabled to enable public automatic uploads.
+Remove the marker to stop new admissions. Already admitted songs finish normally.
+Only process mode takes the first unseen ranked song when background capacity
+is available and no requests are collecting or pending. Automatic songs have
+no comment parent, run behind playlists and use the same GPU and upload checks.
+A stalled song blocks further automatic admissions until resolved.
 
 Run python -m unittest discover -s tests -p test_discovery.py for synthetic
 catalogue, restart, interrupted transfer and mocked SSH checks.

@@ -488,10 +488,12 @@ def run_cycle(session, config, options, mode="both"):
                                 or split.provider_name(provider) != "mel-band"):
                             db.execute("DELETE FROM settings WHERE key=?", (key,))
             if mode == "process" and b.next_track(db, int(time.time())) is None:
-                from catalogue import run_one
-                run_one(config, db, meter, session)
-                LOG.info("No ready tracks")
-                return
+                from discovery import admit
+                if not admit(batch.JOBS.parent, db, channel, scheduling.schedule(db, meter, config)):
+                    from catalogue import run_one
+                    run_one(config, db, meter, session)
+                    LOG.info("No ready tracks")
+                    return
             if mode != "process":
                 verify_channel(session, channel)
                 scan(session, channel, db)

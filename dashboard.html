@@ -92,7 +92,7 @@ function show(){
  const pool=d.discovery;
  $('discovery').hidden=!pool;
  if(pool){
-   $('discoveryTitle').textContent='Discovery preview only | '+pool.count+' / 1,500 songs | '+clock(pool.at);
+   $('discoveryTitle').textContent=(pool.live ? 'Automatic queue | ' : 'Discovery preview only | ')+pool.count+' / 1,500 songs | '+clock(pool.at);
    const categories={anime_new:'Trending anime',anime_classic:'Evergreen anime',pop_new:'Trending J-Pop',pop_classic:'Evergreen J-Pop',anime_deep:'Anime fan favourites',franchise:'2.5D',vtuber:'VTubers'};
    $('discoveryBody').innerHTML='<div class=line>'+Object.entries(pool.target).map(([k,n])=>
      '<div class=metric><small>'+esc(categories[k])+'</small><b>'+(pool.counts[k]||0)+' / '+n+'</b></div>').join('')+'</div><ol>'+
