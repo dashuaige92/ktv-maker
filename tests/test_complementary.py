@@ -150,3 +150,24 @@ class ComplementaryTiming(unittest.TestCase):
             self.assertIn("[00:04.500]Maple", result)
         self.assertIsNone(align(mix, stem[:-1]))
         self.assertIsNone(align(mix, [(a+2, b+2, w) for a, b, w in stem]))
+
+    def test_split_and_insertion_on_same_track(self):
+        lines = ["Amber", "Cedar river", "Amber", "Willow", "Maple"]
+        tokens = ["cedarriverbank", "Amber", "hey", "Cedar", "oh", "river",
+                  "hey", "Amber", "Willow", "Maple"]
+        mix = [(i*.5, i*.5+.4, word) for i, word in enumerate(tokens) if word != "Willow"]
+        stem = mix[:-1] + [(4, 4.2, "Will"), (4.2, 4.4, "ow")]
+
+        def align(first, second):
+            attempts = []
+            with patch("lyric_timing.transcript", side_effect=[first, second]):
+                self.assertIsNone(transcribe_lines(lines, "mix", 10, None, None, attempts=attempts))
+                return transcribe_lines(lines, "stem", 10, None, None, attempts=attempts)
+
+        for tracks in ((mix, stem), (stem, mix)):
+            result = align(*tracks)
+            self.assertIn("[00:04.000]Willow", result)
+            self.assertIn("[00:04.500]Maple", result)
+        self.assertIsNone(align(mix, stem[:-1]))
+        self.assertIsNone(align(mix, stem + [(4.5, 4.8, "Willow")]))
+        self.assertIsNone(align(mix, [(a+2, b+2, w) for a, b, w in stem]))

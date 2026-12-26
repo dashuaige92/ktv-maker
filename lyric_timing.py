@@ -286,6 +286,21 @@ def token_anchors(lines, words, duration, *, partial=False):
             stream.append((parts[0], start, end))
 
     if partial:
+        # Recover a word split across touching Whisper timestamps even
+        # when an insertion elsewhere prevents exact phrase matching.
+        # Never consume a reference token or choose between overlapping joins.
+        vocabulary = {word for group in groups for word in group}
+        joins = set()
+        for i, ((left, start, end), (right, onset, stop)) in enumerate(zip(stream, stream[1:])):
+            if (left not in vocabulary and right not in vocabulary
+                    and left + right in vocabulary and 0 <= start < end == onset < stop <= duration):
+                if i - 1 in joins:
+                    return None
+                joins.add(i)
+        stream = [(word + stream[i+1][0], start, stream[i+1][2]) if i in joins
+                  else (word, start, end)
+                  for i, (word, start, end) in enumerate(stream) if i - 1 not in joins]
+
         # Skip only wholly absent lines. A partial phrase or missing
         # occurrence of a repeated line must still fail the placement test.
         heard = {word for word, _, _ in stream}
