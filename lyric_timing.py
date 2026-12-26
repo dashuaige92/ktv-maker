@@ -389,6 +389,9 @@ def partial_anchors(lines, words, duration):
 
 
 def lead_anchors(leads, words, duration):
+    if any(len(exact_phrase(line)) < 3 for line in leads):
+        # Require unique whole words and two longer leads on each track.
+        return exact_anchors(leads, words, duration, paired_short=True)
     # A brief ad-lib can interrupt an otherwise complete lead.
     exact = exact_anchors(leads, words, duration)
     if exact and exact[1] == 1.0:
@@ -458,7 +461,7 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
         # Backing responses may be absent from both transcripts. Keep the
         # published display text and require every lead on both tracks.
         leads = [lead_lyric(line) for line in lines]
-        if leads != list(lines) and all(len(exact_phrase(line)) >= 3 for line in leads):
+        if leads != list(lines):
             mix = lead_anchors(leads, previous, duration)
             stem = lead_anchors(leads, words, duration)
             if mix and stem and mix[1] == stem[1] == 1.0:

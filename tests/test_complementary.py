@@ -280,3 +280,22 @@ class BackingTiming(unittest.TestCase):
 
     def test_missing_lead_words(self):
         self.assertIsNone(self.align(suffix="brightly (silver clouds drift away)"))
+
+    def test_short_lead_with_omitted_responses(self):
+        for first, short, last, response in (
+                ("Clouds lift", "Go", "Lights fade", "(distant echoes linger)"),
+                ("あさやけ", "ね", "ゆうぐれ", "（とおくひびくこえ）")):
+            lines = [first + response, short + response, last + response]
+            mix = [(1, 2, first), (4, 5, short), (8, 9, last)]
+
+            def align(stem):
+                with patch("lyric_timing.transcript", return_value=stem), \
+                     patch("lyric_timing.match_lines", return_value=None), \
+                     patch("lyric_timing.complementary_matches", return_value=None):
+                    return transcribe_lines(lines, "stem", 12, None, None, attempts=[mix])
+
+            self.assertIn("[00:04.000]" + lines[1], align(mix))
+            self.assertIsNone(align(mix[::2]))
+            self.assertIsNone(align(mix[:2] + [(6, 7, short)] + mix[2:]))
+            self.assertIsNone(align([mix[0], (5, 6, short), mix[2]]))
+            self.assertIsNone(align(mix[:-1]))
