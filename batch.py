@@ -673,6 +673,12 @@ def process(video_id, args, override, job):
     audio, duration = source_audio(video_id)
     if duration > MAX_TRACK_SECONDS:
         raise TrackTooLong(TRACK_TOO_LONG)
+    if (getattr(args, "dispatch_gpu", None) and os.getenv("KTV_GPU_REMOTE") == "1"
+            and args.stem_provider == "mel-band"):
+        try:
+            split_track(audio, args, keep_lead=True)
+        except GpuPending as pending:
+            args.dispatch_gpu(str(pending))
     print(f"KTV_STAGE {video_id} Lyrics", flush=True)
     attribution = {}
     title, artist, lyric, backing = timed_lyrics(video_id, audio, duration, args, override, job,

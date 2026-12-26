@@ -374,7 +374,7 @@ def defer_track(db, item, channel, now):
     b.put(db, key, str(retry_at))
 
 
-def process_or_resume(db, item, args, override, job, meter, config):
+def process_or_resume(db, item, args, override, job, meter, config, mode="both"):
     """Called under the job lock. A receipt always wins over a staged render."""
     video = item["video"]
     key = "prepared:" + video
@@ -382,21 +382,31 @@ def process_or_resume(db, item, args, override, job, meter, config):
     saved = b.get(db, key)
     record = None
     if saved and not receipt.exists():
-        candidate = json.loads(saved)
-        path = Path(candidate["video"])
-        if (candidate["id"] == video and candidate["privacy"] == args.privacy
-                and path.is_file() and batch.file_digest(path).hex() == candidate["sha256"]):
-            record = candidate
+        try:
+            candidate = json.loads(saved)
+            path = Path(candidate["video"])
+            if (candidate["id"] == video and candidate["privacy"] == args.privacy
+                    and path.is_file() and batch.file_digest(path).hex() == candidate["sha256"]):
+                record = candidate
+        except (KeyError, TypeError, ValueError, OSError):
+            LOG.warning("Invalid prepared record for %s", video)
     if record is None:
         if saved:
             with db:
                 db.execute("DELETE FROM settings WHERE key=?", (key,))
+        if mode == "publish":
+            # A corrupt or missing render goes back to preparation.
+            return None
         args.prepare_only = True
         record = batch.process(video, args, override, job)
         if "url" in record:
             return record
         with db:
             b.put(db, key, json.dumps(record))
+
+    if mode in PREPARERS:
+        LOG.info("Prepared %s for publisher", video)
+        return None
 
     # Intake runs independently during long alignment and rendering stages.
     plan = scheduling.schedule(db, meter, config)
@@ -409,6 +419,7 @@ def process_or_resume(db, item, args, override, job, meter, config):
         return None
     meter.charge(1, "Upload channel checks")
     title = record.pop("upload_title")
+    print(f"KTV_PUBLISH {video}", flush=True)
     print(f"{record['title']}: uploading as {args.privacy}", flush=True)
     result = batch.publish(record, title, args.channel)
     save_json(receipt, json.dumps(result, ensure_ascii=False))
@@ -417,7 +428,14 @@ def process_or_resume(db, item, args, override, job, meter, config):
     return result
 
 
-def process_backlog(session, config, options, db, meter, verified=False):
+PREPARERS = ("prepare", "secondary")
+OWNERS = {"secondary": "secondary_track", "publish": "publisher_track"}
+
+
+def process_backlog(session, config, options, db, meter, verified=False, mode="both"):
+    preparing = mode in PREPARERS
+    publishing = mode == "publish"
+    owner = OWNERS.get(mode, "processing_track")
     channel, failed_id = config["channel"], config["failed"]
     args = SimpleNamespace(
         channel=channel, privacy=DEFAULT_VISIBILITY, replace_upload=False, retry_failed_splits=False,
@@ -425,22 +443,25 @@ def process_backlog(session, config, options, db, meter, verified=False):
         whisper_model=config.get("whisper_model"),
     )
     failed = None
-    for _ in range(3):
+    for _ in range(1 if preparing or publishing else 3):
         plan = scheduling.schedule(db, meter, config)
         meter.floor = plan["floor"]
         if meter.remaining() < meter.floor + scheduling.TRACK_UNITS:
             raise b.BudgetReached("reserving capacity for polling and feedback")
-        if not housekeeping.ready(batch.JOBS.parent):
+        if not publishing and not housekeeping.ready(batch.JOBS.parent):
             break
-        item = b.claim(db, int(time.time()), preparing=not plan["background"])
+        item = b.claim(db, int(time.time()), preparing=preparing or (not publishing and not plan["background"]),
+                       parallel=preparing or publishing, owner=owner, publishing=publishing)
         if item is None:
             break
         video = item["video"]
         job = batch.JOBS / video
         try:
             cached = (job / f"upload-{channel}.json").is_file()
+            if publishing and not plan["background" if item["bulk"] else "single"]:
+                break
             if not cached and (not plan["prepare" if item["bulk"] else "single"]
-                               or (item["bulk"] and not plan["background"]
+                               or (item["bulk"] and (preparing or not plan["background"])
                                    and b.buffered(db) >= b.BUFFER_SIZE)):
                 LOG.info("Upload deferred: %s", plan["reason"])
                 break
@@ -452,7 +473,12 @@ def process_backlog(session, config, options, db, meter, verified=False):
             job.mkdir(parents=True, exist_ok=True)
             with FileLock(str(job / "job.lock"), timeout=0):
                 try:
-                    record = process_or_resume(db, item, args, options.get(video, {}), job, meter, config)
+                    def dispatch_gpu(digest):
+                        with db:
+                            b.put(db, "gpu:" + video, digest)
+                    if preparing:
+                        args.dispatch_gpu = dispatch_gpu
+                    record = process_or_resume(db, item, args, options.get(video, {}), job, meter, config, mode)
                     if record is None:
                         break
                 except batch.GpuPending as pending:
@@ -513,7 +539,7 @@ def process_backlog(session, config, options, db, meter, verified=False):
         finally:
             meter.floor = plan["floor"]
             with db:
-                db.execute("DELETE FROM settings WHERE key='processing_track'")
+                db.execute("DELETE FROM settings WHERE key=?", (owner,))
 
 
 def run_cycle(session, config, options, mode="both"):
@@ -527,11 +553,27 @@ def run_cycle(session, config, options, mode="both"):
                 return
             if mode != "intake":
                 with db:
+                    # Reclaim only our own interrupted turn under the service lock.
+                    db.execute("DELETE FROM settings WHERE key=?", (OWNERS.get(mode, "processing_track"),))
+            if mode not in ("intake", "publish"):
+                with db:
                     for key, in db.execute("SELECT key FROM settings WHERE key LIKE 'gpu:%'").fetchall():
                         provider = options.get(key[4:], {}).get("stem_provider")
                         if (os.getenv("KTV_GPU_REMOTE") != "1"
                                 or split.provider_name(provider) != "mel-band"):
                             db.execute("DELETE FROM settings WHERE key=?", (key,))
+            if mode in PREPARERS:
+                from discovery import admit
+                plan = scheduling.schedule(db, meter, config)
+                if b.next_track(db, int(time.time()), preparing=True, parallel=True) is None:
+                    if not admit(batch.JOBS.parent, db, channel, plan, parallel=True):
+                        if mode == "prepare" and not db.execute(
+                                "SELECT 1 FROM requests WHERE phase IN ('collect','ready')").fetchone():
+                            from catalogue import run_one
+                            run_one(config, db, meter, session)
+                        return
+            if mode == "publish" and not b.buffered(db):
+                return
             if mode == "process":
                 plan = scheduling.schedule(db, meter, config)
                 from discovery import admit
@@ -541,15 +583,15 @@ def run_cycle(session, config, options, mode="both"):
                     run_one(config, db, meter, session)
                     LOG.info("No ready tracks")
                     return
-            if mode != "process":
+            if mode in ("both", "intake"):
                 verify_channel(session, channel)
                 scan(session, channel, db)
             meter.floor = max(0, int(config.get("poll_reserve", 1600)))
-            if mode != "process":
+            if mode in ("both", "intake"):
                 expand(session, db, config)
                 feedback(session, channel, db)
             if mode != "intake":
-                process_backlog(session, config, options, db, meter, verified=mode == "both")
+                process_backlog(session, config, options, db, meter, verified=mode == "both", mode=mode)
             if mode == "both":
                 feedback(session, channel, db)
         except b.BudgetReached as error:
@@ -562,7 +604,7 @@ def run_cycle(session, config, options, mode="both"):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--mode", choices=("both", "intake", "process"), default="both")
+    parser.add_argument("--mode", choices=("both", "intake", "process", *PREPARERS, "publish"), default="both")
     parser.add_argument("--log", type=Path, help="Append worker output to this file")
     parser.add_argument("--retry-failed", metavar="VIDEO_ID", help="Schedule one reviewed Failed song locally")
     parser.add_argument("--status", action="store_true", help="Print backlog counts without contacting YouTube")
@@ -613,10 +655,13 @@ def run_worker(config_path, parser, mode="both"):
             raise ValueError("Options must map video IDs to JSON objects")
         batch.JOBS.mkdir(parents=True, exist_ok=True)
         with ExitStack() as locks:
-            if mode != "intake":
-                locks.enter_context(FileLock(str(batch.JOBS / "playlist-worker.lock"), timeout=0))
+            for role in ("prepare", "secondary", "publish"):
+                if mode in ("both", "process", role):
+                    name = "worker" if role == "prepare" else role
+                    locks.enter_context(FileLock(str(batch.JOBS / f"playlist-{name}.lock"), timeout=0))
+            if mode in ("both", "process", "prepare"):
                 housekeeping.prune(batch.JOBS.parent, apply=True)
-            if mode != "process":
+            if mode in ("both", "intake"):
                 locks.enter_context(FileLock(str(batch.JOBS / "comment-intake.lock"), timeout=0))
             credentials = Credentials.from_authorized_user_file(str(TOKEN_FILE))
             if MANAGE_SCOPE not in (credentials.scopes or ()):

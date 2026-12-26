@@ -298,6 +298,8 @@ Use a persistent Linux VM with Python, FFmpeg with libass, and disk for models, 
 
 Transfer the configuration, song overrides, OAuth and optional LALAL.AI credentials, upload receipts, and playlist job state privately. Keep credentials readable only by the worker account. Preserve the Windows worker until the Linux runtime is ready, then stop the Windows task before copying the final state and starting the Linux worker. Run one cycle with `.venv/bin/python -X utf8 -u playlist_worker.py --config work/playlist-worker.json`.
 
+Two Oracle preparation processes each handle one song per turn, with up to four bulk songs buffered. The PC can separate a recording while Oracle checks lyrics. A dedicated Oracle publisher checks for a verified render every 15 seconds after its previous turn, rechecking priority, pacing and quotas. Separate service locks and transactional track claims protect retries. Keep both preparation timers and the publisher enabled.
+
 Install the provided user units and enable lingering for the worker account to run without SSH sessions.
 
 ```sh
@@ -305,7 +307,7 @@ mkdir -p ~/.config/systemd/user
 install -m 644 deploy/ktv-*.service deploy/ktv-*.timer ~/.config/systemd/user/
 sudo loginctl enable-linger "$(id -un)"
 systemctl --user daemon-reload
-systemctl --user enable --now ktv-worker.timer ktv-intake.timer ktv-health.timer
+systemctl --user enable --now ktv-worker.timer ktv-secondary.timer ktv-publish.timer ktv-intake.timer ktv-health.timer
 journalctl --user -u ktv-worker.service
 ```
 

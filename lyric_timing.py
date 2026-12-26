@@ -144,7 +144,7 @@ def format_matches(lines, rows, coverage, duration):
 def cpu_threads():
     import os
     cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
-    return max(1, min(4, cores or 1))
+    return max(1, min(int(os.getenv("OMP_NUM_THREADS", "4")), 4, cores or 1))
 
 
 def transcript(vocals, model, job, japanese):
@@ -439,6 +439,31 @@ def spelling_matches(lines, mix, stem, duration):
 def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, attempts=None):
     japanese = any(KANA.search(line) for line in lines)
     words = transcript(vocals, model, job, japanese)
+    # Resolve the current reference and transcript first. A raw LRC alone
+    # can never satisfy this checkpoint, including after a GPU handoff.
+    cache = None
+    if isinstance(vocals, Path) and vocals.is_file() and job:
+        inputs = [file_digest(Path(__file__)).hex(), file_digest(vocals).hex(),
+                  duration, str(model), str(nextfire), lines, words, attempts]
+        key = hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()
+        cache = Path(job) / f"verified-timing-{key}.json"
+        if cache.is_file():
+            try:
+                saved = json.loads(cache.read_text(encoding="utf8"))
+                result = saved["lrc"]
+                if hashlib.sha256((key + result).encode()).hexdigest() == saved["digest"]:
+                    parse_lrc(result)
+                    return result
+            except (ValueError, TypeError, KeyError, OSError):
+                pass
+    result = match_recording(lines, words, japanese, vocals, duration, nextfire, attempts)
+    if result and cache:
+        digest = hashlib.sha256((key + result).encode()).hexdigest()
+        save_json(cache, json.dumps(dict(lrc=result, digest=digest)))
+    return result
+
+
+def match_recording(lines, words, japanese, vocals, duration, nextfire, attempts):
     if japanese:
         lines = recording_readings(lines, words)
     result = match_lines(lines, words, duration, japanese)

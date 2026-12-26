@@ -252,6 +252,46 @@ class BacklogTests(unittest.TestCase):
         return dict(id=video, video=str(path), upload_title=video, title=video, privacy=args.privacy,
                     sha256=w.batch.file_digest(path).hex())
 
+    def test_reclaim_interrupted_preparation_and_discard_damaged_render(self):
+        w.run_cycle(self.api, self.config, {}, "intake")
+        with self.db() as db:
+            b.claim(db, int(time.time()), preparing=True, parallel=True, owner="secondary_track")
+        with patch.object(w.batch, "process", self.render), patch.object(w.batch, "publish") as pub:
+            w.run_cycle(self.api, self.config, {}, "secondary")
+            (self.root / self.ids[0] / "render.mp4").write_bytes(b"damaged")
+            w.run_cycle(self.api, self.config, {}, "publish")
+            pub.assert_not_called()
+            w.run_cycle(self.api, self.config, {}, "prepare")
+            self.assertEqual(self.calls, [self.ids[0]] * 2)
+
+    def test_parallel_preparation_and_paced_publication(self):
+        def cycle(role):
+            w.run_cycle(self.api, self.config, {}, role)
+
+        def overlap(video, *args):
+            if video == self.ids[0]:
+                cycle("secondary")
+                cycle("publish")
+                publish.assert_not_called()
+            return self.render(video, *args)
+
+        stamps = [time.time()]
+        with patch.object(upload, "upload_times", return_value=stamps), patch.object(
+                w.batch, "process", overlap), patch.object(w.batch, "publish",
+                side_effect=lambda r, t, c: dict(r, url="https://youtu.be/" + t)) as publish:
+            cycle("intake")
+            cycle("prepare")
+            self.assertEqual(self.calls, [self.ids[1], self.ids[0]])
+            cycle("publish")
+            publish.assert_not_called()
+            stamps.clear()
+            cycle("publish")
+            publish.assert_called_once()
+            with self.db() as db:
+                self.assertEqual(b.buffered(db), 1)
+                self.assertFalse(b.busy_tracks(db))
+            self.assertEqual(len(self.calls), 2)
+
     def test_paced_playlist_yields_to_single_then_waits(self):
         stamps, published = [], []
         def publish(record, title, channel):
@@ -265,9 +305,9 @@ class BacklogTests(unittest.TestCase):
             self.cycle()
             self.cycle()
             self.assertEqual(published, [self.ids[0], "otherSong01"])
-            self.assertEqual(self.calls, [self.ids[0], self.ids[1], "otherSong01", self.ids[2]])
+            self.assertEqual(self.calls, [self.ids[0], self.ids[1], "otherSong01", self.ids[2], self.ids[3]])
             with self.db() as db:
-                self.assertEqual(b.buffered(db), 2)
+                self.assertEqual(b.buffered(db), 3)
             stamps[:] = [time.time()-1100]
             self.cycle()
             self.assertEqual(published[-1], self.ids[1])

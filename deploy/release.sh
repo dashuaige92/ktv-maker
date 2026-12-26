@@ -27,7 +27,11 @@ git archive "$1" | tar -x -C "$stage"
 )
 # Preserve the timer's next deadline and never interrupt active processing.
 exec 9>work/playlist-jobs/playlist-worker.lock
-flock -w 45 9
+flock -w 2400 9
+exec 6>work/playlist-jobs/playlist-secondary.lock
+flock -w 2400 6
+exec 5>work/playlist-jobs/playlist-publish.lock
+flock -w 600 5
 exec 7>work/playlist-jobs/comment-intake.lock
 flock -w 15 7
 git diff --quiet HEAD
@@ -35,7 +39,11 @@ git merge --ff-only "$1"
 install -m 644 deploy/ktv-*.service deploy/ktv-*.timer "$HOME/.config/systemd/user/"
 systemctl --user daemon-reload
 flock -u 7
+flock -u 5
+flock -u 6
 flock -u 9
+systemctl --user enable --now ktv-secondary.timer ktv-publish.timer
+systemctl --user is-active ktv-secondary.timer ktv-publish.timer
 systemctl --user enable ktv-monitor.service
 systemctl --user restart ktv-monitor.service
 systemctl --user enable --now ktv-ops.timer ktv-debug.timer ktv-public.timer

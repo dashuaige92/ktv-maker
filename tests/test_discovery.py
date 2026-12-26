@@ -56,14 +56,14 @@ class DiscoveryTest(unittest.TestCase):
             b.page(db, row, [name])
             self.assertEqual(b.next_track(db, 100)["video"], name)
 
-    def test_two_automatic_slots_during_pacing(self):
+    def test_automatic_buffer_during_pacing(self):
         import backlog as b
         db = b.open_db(self.root, "ch")
         self.addCleanup(db.close)
         (self.root/"automatic.enabled").touch()
-        d.receive(self.root, dict(version=1, revision=1, songs=[song(i) for i in range(3)]))
+        d.receive(self.root, dict(version=1, revision=1, songs=[song(i) for i in range(b.BUFFER_SIZE+1)]))
         plan = dict(background=False, prepare=True)
-        for i in range(2):
+        for i in range(b.BUFFER_SIZE):
             self.assertTrue(d.admit(self.root, db, "ch", plan))
             item = b.claim(db, 100, preparing=True)
             self.assertEqual(item["video"], f"{i:011}")

@@ -1,10 +1,10 @@
 [Unit]
-Description=Poll KTV Maker requests
+Description=Poll KTV Maker prepare
 
 [Timer]
 OnBootSec=1min
-OnUnitInactiveSec=2min
-AccuracySec=10s
+OnUnitInactiveSec=30s
+AccuracySec=1s
 
 [Install]
 WantedBy=timers.target

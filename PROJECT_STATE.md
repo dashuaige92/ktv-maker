@@ -2,6 +2,10 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Concurrent processing (#75)
+
+Oracle runs ktv-worker and ktv-secondary for preparation and ktv-publish for paced uploads. Keep intake separate. The PC remains a GPU client only. Request separation as soon as duration passes validation. Re-resolve lyric references on retry and reuse only successful timing bound to the recording, transcript, reference including ruby, timing code and model inputs. Raw LRC files never qualify. Check all three timers after release.
+
 ## Symbol readings (#74)
 
 Use explicit Japanese ruby on digits, Latin letters and symbols in romaji even when a row contains no visible Japanese. Both recording verification and LRC transfer use the same UtaTen ruby parser. Preserve unannotated symbols. Ruby cache v6 refreshes older transfers.
@@ -17,7 +21,7 @@ An exact UtaTen title and artist match or a selected UtaTen page controls lyrics
 ## Live discovery (#71)
 
 Oracle work/automatic.enabled gates new admissions from the ranked snapshot.
-Up to two automatic songs behind requests and playlists (#72). The worker can render during pacing and checks priority again before publishing. PC research (#70) refreshes
+Up to four automatic songs behind requests and playlists (#72). The worker can render during pacing and checks priority again before publishing. PC research (#70) refreshes
 the snapshot. Syncing while enabled affects future public uploads.
 
 ## PC curator (#68)

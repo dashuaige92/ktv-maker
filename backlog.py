@@ -159,7 +159,7 @@ def page(db, request, videos, token="", error=None):
                   f"I’ll post progress here every {PROGRESS} songs and when finished.")
 
 
-BUFFER_SIZE = 2
+BUFFER_SIZE = 4
 
 
 def buffered(db):
@@ -168,7 +168,12 @@ def buffered(db):
         WHERE r.phase='ready' AND t.result IS NULL""").fetchone()[0]
 
 
-def next_track(db, now, preparing=False):
+def busy_tracks(db):
+    return {r[0] for r in db.execute(
+        "SELECT value FROM settings WHERE key IN ('processing_track','secondary_track','publisher_track')")}
+
+
+def next_track(db, now, preparing=False, *, parallel=False):
     # Rank before excluding deferred tracks. GPU waits still occupy priority places.
     return db.execute("""
         WITH served AS (SELECT author,max(turn) AS last FROM requests
@@ -184,22 +189,35 @@ def next_track(db, now, preparing=False):
                 PARTITION BY author,bundle ORDER BY id,track)>3) AS bulk FROM pending)
         SELECT ranked.* FROM ranked
         LEFT JOIN settings prepared ON prepared.key='prepared:'||ranked.video
-        WHERE (NOT ? OR NOT bulk OR prepared.key IS NULL)
+        WHERE (NOT ? OR prepared.key IS NULL OR (NOT bulk AND NOT ?))
+        AND (NOT ? OR NOT EXISTS (
+            SELECT 1 FROM settings s JOIN tracks active ON active.id=CAST(s.value AS INTEGER)
+            WHERE s.key IN ('processing_track','secondary_track','publisher_track')
+              AND active.video=ranked.video))
         AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='gpu:'||ranked.video)
         AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='wait:'||ranked.video
                          AND CAST(s.value AS INTEGER)>?)
         ORDER BY bulk,(author='system:auto'),(bulk AND prepared.key IS NULL),
-                 last_turn,turn,id,track LIMIT 1""", (preparing, now)).fetchone()
+                 last_turn,turn,id,track LIMIT 1""", (preparing, parallel, parallel, now)).fetchone()
 
 
-def claim(db, now, preparing=False):
-    # Serialize selection with dashboard cancellations. The worker process lock
-    # guarantees one active consumer. Never hold a database lock during conversion.
+def claim(db, now, preparing=False, *, owner="processing_track", parallel=False, publishing=False):
+    # Each owner holds a separate OS lock. Serialize selection with cancellation
+    # and exclude duplicate requests for the same video across workers.
     with db:
         db.execute("BEGIN IMMEDIATE")
-        item = next_track(db, now, preparing)
+        item = next_track(db, now, preparing, parallel=parallel)
+        if item and parallel and preparing and item["bulk"]:
+            active = db.execute("""SELECT count(*) FROM settings s JOIN tracks t
+                ON t.id=CAST(s.value AS INTEGER)
+                WHERE s.key IN ('processing_track','secondary_track')
+                AND NOT EXISTS (SELECT 1 FROM settings WHERE key='prepared:'||t.video)""").fetchone()[0]
+            if buffered(db) + active >= BUFFER_SIZE:
+                return None
+        if item and publishing and not get(db, "prepared:" + item["video"]):
+            return None
         if item:
-            put(db, "processing_track", str(item["track"]))
+            put(db, owner, str(item["track"]))
         return item
 
 
@@ -211,11 +229,11 @@ def cancel(db, request, track, protected):
                          (request,)).fetchone()
         if not row or (track and row["phase"] == "collect"):
             return None
-        busy = get(db, "processing_track")
+        busy = busy_tracks(db)
         candidates = db.execute("SELECT id,video FROM tracks WHERE request=? AND result IS NULL",
                                 (request,)).fetchall()
         removed = [r["id"] for r in candidates if (not track or track == r["id"])
-                   and str(r["id"]) != busy and not protected(r["video"])]
+                   and str(r["id"]) not in busy and not protected(r["video"])]
         if not removed and row["phase"] != "collect":
             return None
         db.executemany("UPDATE tracks SET result='cancelled',reason='cancelled by operator' WHERE id=?",
@@ -229,6 +247,7 @@ def cancel(db, request, track, protected):
 
 def finish(db, item, result, reason="", url="", flagged=False):
     with db:
+        db.execute("DELETE FROM settings WHERE key=?", ("gpu:" + item["video"],))
         db.execute("DELETE FROM settings WHERE key=?", ("wait:" + item["video"],))
         db.execute("UPDATE requests SET turn=? WHERE id=?", (time.time_ns(), item["id"]))
         db.execute("UPDATE tracks SET result=?,reason=?,url=?,flagged=? WHERE id=?",

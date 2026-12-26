@@ -9,7 +9,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from contextlib import closing
-from backlog import Meter, cancel, get
+from backlog import busy_tracks, Meter, cancel, get
 from upload import UPLOADS, save_json
 from scheduling import schedule
 from discovery import preview
@@ -44,17 +44,22 @@ LYRIC_NOTES = {
 }
 
 
-def observe(log, t, pid, msg):
+def observe(log, t, pid, msg, slot="current"):
     runs = log.setdefault("runs", {})
     started = re.fullmatch(f"({ID}): checking audio and lyrics", msg)
+    uploading = re.fullmatch(f"KTV_PUBLISH ({ID})", msg)
+    if uploading and runs.get(uploading[1]):
+        log[slot] = [pid, uploading[1]]
+        runs[uploading[1]][-1]["stages"].append(["Upload", t])
+        return
     if started:
         video = started[1]
-        log["current"] = [pid, video]
+        log[slot] = [pid, video]
         runs.setdefault(video, []).append(dict(start=t, stages=[["Source & lyrics", t]]))
         return
-    if "current" not in log or log["current"][0] != pid:
+    if slot not in log or log[slot][0] != pid:
         return
-    video = log["current"][1]
+    video = log[slot][1]
     run = runs[video][-1]
     def note(text):
         notes = run.setdefault("diagnostics", [])
@@ -119,14 +124,15 @@ def observe(log, t, pid, msg):
                 run["detail"] = "Upload — YouTube channel upload limit reached."
             elif "quotaExceeded" in msg or "dailyLimitExceeded" in msg:
                 run["detail"] = "YouTube API quota exhausted."
-        log.pop("current")
+        log.pop(slot)
 
 
 def journal():
     path = ROOT / "stage-history-v3.json"
     log = read(path)
-    args = ["journalctl", "--user", "-u", "ktv-worker.service", "-o", "json", "--no-pager",
-            "--output-fields=MESSAGE,_PID"]
+    args = ["journalctl", "--user", "-u", "ktv-worker.service", "-u", "ktv-secondary.service",
+            "-u", "ktv-publish.service", "-o", "json", "--no-pager",
+            "--output-fields=MESSAGE,_PID,_SYSTEMD_USER_UNIT"]
     if log.get("cursor"):
         args.append("--after-cursor=" + log["cursor"])
     data = subprocess.check_output(args, timeout=20)
@@ -134,7 +140,9 @@ def journal():
         e = json.loads(raw)
         t = int(e["__REALTIME_TIMESTAMP"]) / 1e6
         if isinstance(e.get("MESSAGE"), str):
-            observe(log, t, e.get("_PID"), e["MESSAGE"])
+            slot = {"ktv-secondary.service": "secondary", "ktv-publish.service": "publisher"}.get(
+                e.get("_SYSTEMD_USER_UNIT"), "current")
+            observe(log, t, e.get("_PID"), e["MESSAGE"], slot)
         log.update(cursor=e["__CURSOR"], last=t)
     if not path.exists():
         # Replay retained journal events once, keeping runs older than journal retention.
@@ -149,7 +157,7 @@ def journal():
 
 
 def waiting(db, channel):
-    busy = get(db, "processing_track")
+    busy = busy_tracks(db)
     groups = {}
     for row in db.execute("""SELECT r.id,r.source,r.playlist,r.phase,t.id AS track,t.video
         FROM requests r LEFT JOIN tracks t ON r.id=t.request AND t.result IS NULL
@@ -157,7 +165,7 @@ def waiting(db, channel):
         group = groups.setdefault(row["id"], dict(id=row["id"], source=row["source"],
                     playlist=bool(row["playlist"]), importing=row["phase"]=="collect", items=[]))
         video = row["video"]
-        if (video and re.fullmatch(ID,video) and str(row["track"]) != busy and
+        if (video and re.fullmatch(ID,video) and str(row["track"]) not in busy and
                 not (JOBS/video/f"upload-{channel}.json").exists()):
             group["items"].append([row["track"],video])
     return [g for g in groups.values() if g["items"] or g["importing"]]
@@ -219,7 +227,7 @@ def snapshot():
                                FROM tracks t JOIN requests r ON t.request=r.id
                                WHERE t.result IS NOT 'cancelled' ORDER BY t.id DESC"""))
         pending = waiting(db, channel)
-        busy = get(db, "processing_track")
+        busy = busy_tracks(db)
         meter = Meter(db, config.get("daily_units", 8500))
         remaining = meter.remaining()
         usage = meter.breakdown()
@@ -244,7 +252,10 @@ def snapshot():
     repairs = repair_history()
     retries = {row["repair_parent"]: row["id"] for row in rows if row["repair_parent"]}
     live = subprocess.check_output(["systemctl", "--user", "show", "ktv-worker.service",
-                                    "-p", "MainPID", "--value"], text=True).strip()
+                                    "ktv-secondary.service", "ktv-publish.service",
+                                    "-p", "MainPID", "--value"], text=True).split()
+    running = {entry[1] for key in ("current", "secondary", "publisher")
+               if (entry := history.get(key)) and entry[0] in live and entry[0] != "0"}
     now = time.time()
     for row in rows:
         v = row["video"]
@@ -278,8 +289,7 @@ def snapshot():
         if not row["result"]:
             if receipt.get("url"):
                 status = "YouTube"
-            elif (v not in gpu and busy == str(row["id"]) and live != "0"
-                  and history.get("current") == [live, v]):
+            elif (v not in gpu and str(row["id"]) in busy and v in running):
                 status = "Processing"
             elif v not in gpu and waits.get(v, 0) > now:
                 status = "Deferred"

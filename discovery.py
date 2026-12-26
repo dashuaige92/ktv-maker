@@ -158,7 +158,7 @@ def receive(root, data):
         tmp.replace(path)
 
 
-def admit(root, db, channel, plan):
+def admit(root, db, channel, plan, *, parallel=False):
     """Worker lock held. Serialize the final idle check with intake."""
     import backlog
     if not plan.get("prepare", plan["background"]) or not (root/"automatic.enabled").is_file():
@@ -178,7 +178,7 @@ def admit(root, db, channel, plan):
         active = db.execute("""SELECT count(*) FROM requests
                              WHERE phase='ready' AND author='system:auto'""").fetchone()[0]
         if active >= backlog.BUFFER_SIZE or backlog.next_track(
-                db, int(time.time()), preparing=not plan["background"]):
+                db, int(time.time()), preparing=parallel or not plan["background"], parallel=parallel):
             return False
         seen = {row[0] for row in db.execute("SELECT DISTINCT video FROM tracks")}
         for video in videos:
