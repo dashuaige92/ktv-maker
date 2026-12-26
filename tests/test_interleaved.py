@@ -10,6 +10,7 @@ from unittest.mock import patch
 import batch
 import interleaved
 import ktv
+import utaten
 
 
 FONT = Path(ktv.__file__).parent / "fonts/ZenOldMincho-Black.ttf"
@@ -141,6 +142,31 @@ class TestGuides(unittest.TestCase):
                 with Image.open(art) as image:
                     self.assertEqual(image.size, (height, height))
                     self.assertEqual(image.getpixel((0, 0)), (255, 255, 255))
+
+    def test_symbol_readings_survive_transfer_and_guide_timing(self):
+        markup = ('ここから<ruby>2<rt>に</rt>☆<rt>ほし</rt></ruby>'
+                  '<span class="ruby"><span class="rb">ABC</span><span class="rt">えび</span></span>')
+        source = "[00:00.00]ここから\n[00:01.00]<00:01.00>２<00:02.00>☆<00:03.00>ABC<00:04.00>"
+        page = f'<div class="hiragana">{markup}</div>'
+        result, count, coverage = utaten.transfer(source, page)
+        self.assertEqual((count, coverage), (3, 1))
+        self.assertEqual(utaten.transfer(result, page)[0], result)
+        cue = ktv.parse_lrc(result)[1]
+        self.assertTrue(interleaved.japanese_song([cue]))
+        guides = interleaved.Guides(model=None)
+        guides.prepare([cue])
+        self.assertEqual(guides.rows[0]["original"], "２☆ABC")
+        self.assertEqual([(a, b, part.strip()) for a, b, part in guides.rows[0]["segments"]],
+                         [(1000, 2000, "ni"), (2000, 3000, "hoshi"), (3000, 4000, "ebi")])
+        self.assertIn("hoshi", guides.comment())
+        self.assertNotIn("ほし", utaten.transfer(source.replace("☆", "★"), page)[0])
+
+    def test_explicit_reading_precedes_number_heuristic(self):
+        def spell(text):
+            return "".join(interleaved.romanize(ktv.Cue(0, 1000, [(0, 1000, text)])))
+        self.assertEqual(spell("｜1《わん》番"), "wanban")
+        self.assertEqual(spell("12☆ABC"), "12☆ABC")
+        self.assertEqual(spell("｜☆《ほし》"), "hoshi")
 
     def test_intro_timeline(self):
         cues = ktv.video_cues("[offset:100]\n" + SONG, 30)

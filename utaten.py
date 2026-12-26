@@ -58,11 +58,11 @@ ARTIST = re.compile(
 )
 
 
-def normalized(text):
-    return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
+def normalized(text, symbols=()):
+    return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum() or c in symbols)
 
 
-def visible_lrc(source, refresh_ruby=True):
+def visible_lrc(source, refresh_ruby=True, symbols=()):
     """Return normalized visible lyrics and their original character offsets."""
     letters, offsets = [], []
     line_start = 0
@@ -78,13 +78,13 @@ def visible_lrc(source, refresh_ruby=True):
                 if protected:
                     ruby = RUBY.fullmatch(protected[0])
                     if ruby:
-                        for letter in normalized(ruby[1]):
+                        for letter in normalized(ruby[1], symbols):
                             letters.append(letter)
                             offsets.append((line_start + cursor, line_start + protected.end())
                                            if refresh_ruby and not ruby[2].startswith("py:") else None)
                     cursor = protected.end()
                     continue
-                for letter in normalized(line[cursor]):
+                for letter in normalized(line[cursor], symbols):
                     letters.append(letter)
                     offsets.append((line_start + cursor, line_start + cursor + 1))
                 cursor += 1
@@ -101,29 +101,43 @@ def lyric_block(page):
     return None
 
 
-def parse_page(page):
-    block = lyric_block(page)
+def canonical_markup(page):
+    page = re.sub(r"<span\b([^<>]*)>", canonical_ruby_span, page, flags=re.I)
+    page = re.sub(r"<(ruby|rb|rt|rp|br|wbr)\s+[^<>]*>", r"<\1>", page, flags=re.I)
+    return RUBY_GROUP.sub(split_ruby_group, page)
+
+
+def parse_page(page, symbols=None):
+    block = lyric_block(canonical_markup(page))
     if not block:
         return "", []
+    lyrics = "\n".join(vocal_page_lines(block[1]))
+    # Only retain punctuation sung on this page. Ordinary punctuation remains
+    # irrelevant for matching, including in subtitle identity checks.
+    if symbols is None:
+        symbols = set()
+    else:
+        for base, _ in RUBY.findall(lyrics):
+            symbols.update(c for c in unicodedata.normalize("NFKC", base)
+                           if not c.isalnum() and not c.isspace())
     text, annotations, length, cursor = [], [], 0, 0
-    markup = block[1]
-    for match in READING.finditer(markup):
-        prefix = normalized(unescape(TAG.sub("", markup[cursor:match.start()])))
-        base, reading = (unescape(TAG.sub("", value)).strip() for value in match.groups())
-        visible = normalized(base)
+    for match in RUBY.finditer(lyrics):
+        prefix = normalized(lyrics[cursor:match.start()], symbols)
+        visible = normalized(match[1], symbols)
         text.extend((prefix, visible))
         length += len(prefix)
-        if KANJI.search(base) and re.fullmatch(r"[ぁ-ゖァ-ヺー・\s]+", reading):
-            annotations.append((length, length + len(visible), reading))
+        if visible:
+            annotations.append((length, length + len(visible), match[2]))
         length += len(visible)
         cursor = match.end()
-    text.append(normalized(unescape(TAG.sub("", markup[cursor:]))))
+    text.append(normalized(lyrics[cursor:], symbols))
     return "".join(text), annotations
 
 
 def transfer(source, page, refresh_ruby=True):
-    target, offsets = visible_lrc(source, refresh_ruby)
-    reference, ruby = parse_page(page)
+    symbols = set()
+    reference, ruby = parse_page(page, symbols)
+    target, offsets = visible_lrc(source, refresh_ruby, symbols)
     if not target or not ruby:
         return source, 0, 0.0
     # An exact surrounding phrase disambiguates readings of repeated kanji.
@@ -149,8 +163,7 @@ def transfer(source, page, refresh_ruby=True):
                     break
                 first, last = spans[0][0], spans[-1][1]
                 literal = RUBY.sub(r"\1", source[first:last])
-                if KANJI.search(literal):
-                    replacements.append((first, last, f"｜{literal}《{reading}》"))
+                replacements.append((first, last, f"｜{literal}《{reading}》"))
                 break
     for start, end, text in reversed(replacements):
         source = source[:start] + text + source[end:]
@@ -339,11 +352,7 @@ def iter_lyric_pages(title, artist, url, *, allow_romaji, verify_vocals=False):
             continue
         # Normalize presentation attributes before extracting both the
         # contextual title reading and the unannotated lyric lines.
-        page = re.sub(r"<span\b([^<>]*)>", canonical_ruby_span, page, flags=re.I)
-        # Presentation attributes do not change native ruby pairs or breaks.
-        # Keep the strict pair parser and all surrounding version text.
-        page = re.sub(r"<(ruby|rb|rt|rp|br|wbr)\s+[^<>]*>", r"<\1>", page, flags=re.I)
-        page = RUBY_GROUP.sub(split_ruby_group, page)
+        page = canonical_markup(page)
         # Ruby spans can precede the heading's trailing label. Preserve
         # the complete title including any version after the last ruby.
         # Layout breaks can split a Japanese title from its Latin subtitle.
@@ -410,7 +419,7 @@ def vocal_page_lines(markup):
     def pair(base, reading):
         base = TAG.sub("", base).strip()
         reading = TAG.sub("", reading).strip()
-        if base and re.fullmatch("[ぁ-ゖァ-ヺー]+", reading):
+        if base and re.fullmatch(r"[ぁ-ゖァ-ヺー・ \t]+", reading) and re.search("[ぁ-ゖァ-ヺ]", reading):
             return f"｜{base}《{reading}》"
         return base
 

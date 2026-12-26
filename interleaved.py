@@ -32,7 +32,7 @@ def romanize(cue):
     units = [(idx, raw, text) for idx, (_, _, part) in enumerate(cue.segments)
              for raw, text in ktv.lyric_units(part)]
     plain = "".join(text for _, _, text in units)
-    if not (ktv.KANA.search(plain) or ktv.HAN.search(plain)):
+    if not (ktv.HAN.search(plain) or ktv.has_japanese([(raw, text) for _, raw, text in units])):
         return [part for _, _, part in cue.segments]
     tokenizer = ktv.japanese_tokenizer()
     tokens = {t.begin(): t for t in tokenizer.tokenize(plain)} if tokenizer else {}
@@ -46,9 +46,9 @@ def romanize(cue):
             words.append([])
         mark = ktv.RUBY.fullmatch(raw)
         kana = mark[2] if mark and not ktv.pinyin_override(raw) else text
-        if pos == "助詞":
+        if not mark and pos == "助詞":
             kana = {"は": "wa", "へ": "e", "を": "o"}.get(text, kana)
-        if text == "1" and plain[offset:offset+2] == "1番":
+        if not mark and text == "1" and plain[offset:offset+2] == "1番":
             kana = "いち"
         words[-1].append((idx, kana))
         offset += len(text)

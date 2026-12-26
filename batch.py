@@ -687,7 +687,7 @@ def process(video_id, args, override, job):
         refresh = override.get("refresh_ruby", True)
         ruby_key = hashlib.sha256(file_digest(lyric) + json.dumps(
             [title, artist, utaten_url, refresh], ensure_ascii=False).encode("utf-8")).hexdigest()
-        ruby = job / f"ruby-v5-{ruby_key}.lrc"
+        ruby = job / f"ruby-v6-{ruby_key}.lrc"
         if not ruby.is_file():
             inputs = ["--utaten-url", utaten_url] if utaten_url else []
             if not refresh:

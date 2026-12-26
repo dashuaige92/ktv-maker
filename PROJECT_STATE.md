@@ -2,6 +2,10 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Symbol readings (#74)
+
+Use explicit Japanese ruby on digits, Latin letters and symbols in romaji even when a row contains no visible Japanese. Both recording verification and LRC transfer use the same UtaTen ruby parser. Preserve unannotated symbols. Ruby cache v6 refreshes older transfers.
+
 ## Opening credits (#73)
 
 Render v6 adds 3 seconds of silence and shifts cues and segments once after parsing. Keep alignment and cached LRCs in recording time. Batch supplies the same credits for the opening card and upload. Only fallback video titles undergo presentation cleanup after matching. Preserve catalog and manual titles. The blurred background remains visible while the credits play. Credits fade out from 1.9 to 2.4 seconds, then album art fades in by the first beat of audio at 3.0 seconds.
