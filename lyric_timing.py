@@ -400,6 +400,42 @@ def lead_anchors(leads, words, duration):
     return (rows, 1.0) if rows else None
 
 
+def spelling_key(text):
+    # Fold Latin accents and kana script only for comparison. Keep Japanese
+    # voicing marks and the original published display text.
+    result = []
+    for char in exact_phrase(text):
+        if "ァ" <= char <= "ヶ":
+            char = chr(ord(char) - 0x60)
+        elif unicodedata.name(char, "").startswith("LATIN "):
+            char = unicodedata.normalize("NFD", char)[0]
+        result.append(char)
+    return "".join(result)
+
+
+def spelling_matches(lines, mix, stem, duration):
+    keys = [spelling_key(line) for line in lines]
+    if sum(len(key) >= 3 for key in keys) < 2:
+        return None
+    short = any(len(key) < 3 for key in keys)
+    tracks = []
+    changed = keys != [exact_phrase(line) for line in lines]
+    for words in (mix, stem):
+        folded = [(a, b, spelling_key(word)) for a, b, word in words]
+        changed |= any(key != exact_phrase(word)
+                       for (_, _, key), (_, _, word) in zip(folded, words))
+        tracks.append(folded)
+    if not changed:
+        return None
+    rows = []
+    for track in tracks:
+        anchors = exact_anchors(keys, track, duration, paired_short=short)
+        if not anchors or anchors[1] != 1.0:
+            return None
+        rows.append(anchors[0])
+    return merge_matches(lines, rows[0], rows[1], 1.0, 1.0, duration)
+
+
 def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, attempts=None):
     japanese = any(KANA.search(line) for line in lines)
     words = transcript(vocals, model, job, japanese)
@@ -466,6 +502,8 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
             stem = lead_anchors(leads, words, duration)
             if mix and stem and mix[1] == stem[1] == 1.0:
                 result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
+    if result is None and previous is not None:
+        result = spelling_matches(lines, previous, words, duration)
     if result is None and japanese and nextfire:
         result = acoustic_line_timing(lines, words, vocals, Path(nextfire), duration)
     return result
