@@ -28,3 +28,21 @@ class ComplementaryTiming(unittest.TestCase):
     def test_missing_or_disagreeing_evidence(self):
         self.assertIsNone(self.align(1))
         self.assertIsNone(self.align(3, 2))
+
+    def test_whole_words_recover_unique_repeated_lines(self):
+        lines = ["Amber", "Cedar", "River", "Amber"]
+        tokens = ["cedarriverbank", "Amber", "oh", "Cedar", "oh", "River", "Amber"]
+        words = [(2*i, 2*i+1, token) for i, token in enumerate(tokens)]
+        attempts = []
+        with patch("lyric_timing.transcript", side_effect=[words, words]):
+            self.assertIsNone(transcribe_lines(lines, "mix", 20, None, None, attempts=attempts))
+            result = transcribe_lines(lines, "stem", 20, None, None, attempts=attempts)
+        self.assertIn("[00:02.000]Amber", result)
+        self.assertIn("[00:12.000]Amber", result)
+
+    def test_exact_fallback_rejects_ambiguous_or_partial_words(self):
+        from lyric_timing import exact_line_timing
+        lines = ["Amber", "Cedar", "River"]
+        for tokens in (["Amber", "Cedar", "Cedar", "River"], ["Amber", "Cedarwood", "River"]):
+            words = [(2*i, 2*i+1, token) for i, token in enumerate(tokens)]
+            self.assertIsNone(exact_line_timing(lines, words, 20))

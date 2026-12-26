@@ -190,6 +190,58 @@ def complementary_matches(lines, mix, stem, duration):
     return format_matches(lines, merged, coverage, duration)
 
 
+def exact_line_timing(lines, words, duration):
+    # A long substring inside another word can pull a repeated phrase
+    # away from its sung position. Require unique whole-word placements.
+    def clean(text):
+        text = unicodedata.normalize("NFKC", RUBY.sub(r"\1", text)).casefold()
+        return "".join(c for c in text if c.isalnum())
+
+    starts, ends, parts = {}, {}, []
+    offset = 0
+    for start, end, word in words:
+        part = clean(word)
+        if part:
+            starts[offset] = start
+            parts.append(part)
+            offset += len(part)
+            ends[offset] = end
+    stream = "".join(parts)
+    phrases = [clean(line) for line in lines]
+    if not phrases or any(len(phrase) < 3 for phrase in phrases):
+        return None
+
+    # Earliest and latest complete placements must agree, including repeats.
+    placements = []
+    cursor = 0
+    for phrase in phrases:
+        pos = stream.find(phrase, cursor)
+        while pos >= 0 and (pos not in starts or pos + len(phrase) not in ends):
+            pos = stream.find(phrase, pos + 1)
+        if pos < 0:
+            return None
+        cursor = pos + len(phrase)
+        placements.append((pos, cursor))
+    cursor = len(stream)
+    for phrase, (expected, _) in zip(reversed(phrases), reversed(placements)):
+        pos = stream.rfind(phrase, 0, cursor)
+        while pos >= 0 and (pos not in starts or pos + len(phrase) not in ends):
+            pos = stream.rfind(phrase, 0, pos + len(phrase) - 1)
+        if pos != expected:
+            return None
+        cursor = pos
+
+    rows = []
+    previous_end = 0
+    for left, right in placements:
+        start, end = starts[left], ends[right]
+        if not previous_end <= start < end <= duration:
+            return None
+        rows.append((start, end + 0.4, 1.0, 0))
+        previous_end = end
+    return format_matches(lines, rows, 1.0, duration)
+
+
 def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, attempts=None):
     japanese = any(KANA.search(line) for line in lines)
     words = transcript(vocals, model, job, japanese)
@@ -199,6 +251,9 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
     if result is None and not japanese and attempts is not None:
         if attempts:
             result = complementary_matches(lines, attempts[0], words, duration)
+            if result is None:
+                result = (exact_line_timing(lines, attempts[0], duration)
+                          or exact_line_timing(lines, words, duration))
         else:
             attempts.append(words)
     if result is None and japanese and nextfire:
