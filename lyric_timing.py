@@ -388,6 +388,15 @@ def partial_anchors(lines, words, duration):
     return tokens
 
 
+def lead_anchors(leads, words, duration):
+    # A brief ad-lib can interrupt an otherwise complete lead.
+    exact = exact_anchors(leads, words, duration)
+    if exact and exact[1] == 1.0:
+        return exact
+    rows = token_anchors(leads, words, duration)
+    return (rows, 1.0) if rows else None
+
+
 def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, attempts=None):
     japanese = any(KANA.search(line) for line in lines)
     words = transcript(vocals, model, job, japanese)
@@ -450,8 +459,8 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
         # published display text and require every lead on both tracks.
         leads = [lead_lyric(line) for line in lines]
         if leads != list(lines) and all(len(exact_phrase(line)) >= 3 for line in leads):
-            mix = exact_anchors(leads, previous, duration)
-            stem = exact_anchors(leads, words, duration)
+            mix = lead_anchors(leads, previous, duration)
+            stem = lead_anchors(leads, words, duration)
             if mix and stem and mix[1] == stem[1] == 1.0:
                 result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
     if result is None and japanese and nextfire:
