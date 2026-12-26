@@ -8,6 +8,7 @@ import re
 import unicodedata
 
 from furigana import numeric_readings
+from ktv import lead_lyric
 from ktv import KANA, LINE, METADATA, RUBY, file_digest, parse_lrc
 from subtitle_lyrics import stamp
 from upload import save_json
@@ -444,6 +445,15 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
                     for line, left, right in zip(lines, mix[0], stem[0]))
                 if shared_long >= 2:
                     result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
+    if result is None and previous is not None:
+        # Backing responses may be absent from both transcripts. Keep the
+        # published display text and require every lead on both tracks.
+        leads = [lead_lyric(line) for line in lines]
+        if leads != list(lines) and all(len(exact_phrase(line)) >= 3 for line in leads):
+            mix = exact_anchors(leads, previous, duration)
+            stem = exact_anchors(leads, words, duration)
+            if mix and stem and mix[1] == stem[1] == 1.0:
+                result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
     if result is None and japanese and nextfire:
         result = acoustic_line_timing(lines, words, vocals, Path(nextfire), duration)
     return result

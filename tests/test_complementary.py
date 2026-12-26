@@ -258,3 +258,25 @@ class CompoundTiming(unittest.TestCase):
             self.assertIsNone(align(stem[:2] + stem[3:]))
             self.assertIsNone(align(stem[:3] + [(8, 9, lines[2])] + stem[3:]))
             self.assertIsNone(align(mix))
+
+
+class BackingTiming(unittest.TestCase):
+    def align(self, shift=0, suffix="(silver clouds drift away)"):
+        lines = ["Glow " + suffix, "Rise （violet lanterns shimmer）"]
+        words = [(1, 2, "Glow"), (5, 6, "Rise")]
+        stem = [(a + shift, b + shift, word) for a, b, word in words]
+        with patch("lyric_timing.transcript", side_effect=[words, stem]):
+            attempts = []
+            self.assertIsNone(transcribe_lines(lines, "mix", 12, None, None, attempts=attempts))
+            return transcribe_lines(lines, "stem", 12, None, None, attempts=attempts)
+
+    def test_keep_responses(self):
+        result = self.align()
+        self.assertIn("Glow (silver clouds drift away)", result)
+        self.assertIn("Rise （violet lanterns shimmer）", result)
+
+    def test_conflicting_tracks(self):
+        self.assertIsNone(self.align(1))
+
+    def test_missing_lead_words(self):
+        self.assertIsNone(self.align(suffix="brightly (silver clouds drift away)"))
