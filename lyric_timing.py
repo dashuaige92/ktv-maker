@@ -338,6 +338,14 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
                 secondary = token_anchors(lines, words, duration)
                 if primary and secondary:
                     result = merge_matches(lines, primary, secondary, 1.0, 1.0, duration)
+                elif primary or secondary:
+                    # One transcript has every word with a short insertion.
+                    # The other may omit a line but still corroborate the rest.
+                    partial = exact_anchors(lines, words if primary else attempts[0], duration)
+                    if partial:
+                        rows, coverage = partial
+                        result = merge_matches(lines, primary or secondary, rows,
+                                               1.0, coverage, duration)
         else:
             attempts.append(words)
     if result is None and japanese and nextfire:

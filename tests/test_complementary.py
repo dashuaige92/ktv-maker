@@ -88,3 +88,22 @@ class ComplementaryTiming(unittest.TestCase):
             ambiguous[4] = replacement
             self.assertIsNone(token_anchors(lines, track(ambiguous), 10))
         self.assertIsNone(token_anchors(lines, track(tokens[:3] + tokens[4:]), 10))
+
+    def test_insertion_and_other_track_omission(self):
+        lines = ["Amber", "Cedar river", "Amber", "Willow"]
+        tokens = ["cedarriverbank", "Amber", "hey", "Cedar", "oh", "river", "hey", "Amber", "Willow"]
+        complete = [(i*.5, i*.5+.4, word) for i, word in enumerate(tokens)]
+        partial = [row for row in complete if row[2] not in ("oh", "Willow")]
+
+        def align(first, second):
+            attempts = []
+            with patch("lyric_timing.transcript", side_effect=[first, second]):
+                self.assertIsNone(transcribe_lines(lines, "mix", 10, None, None, attempts=attempts))
+                return transcribe_lines(lines, "stem", 10, None, None, attempts=attempts)
+
+        for tracks in ((complete, partial), (partial, complete)):
+            result = align(*tracks)
+            self.assertIn("[00:01.500]Cedar river", result)
+            self.assertIn("[00:04.000]Willow", result)
+        self.assertIsNone(align(complete, [(a+2, b+2, w) for a, b, w in partial]))
+        self.assertIsNone(align(complete, partial[:-1]))
