@@ -166,11 +166,11 @@ def transcript(vocals, model, job, japanese):
     return words
 
 
-def complementary_matches(lines, mix, stem, duration):
+def complementary_matches(lines, mix, stem, duration, japanese=False):
     # Both tracks share the recording clock. Require independent evidence
     # for the recording and agreement wherever both have a line.
-    primary, coverage = word_anchors(lines, mix, False)
-    secondary, other = word_anchors(lines, stem, False)
+    primary, coverage = word_anchors(lines, mix, japanese)
+    secondary, other = word_anchors(lines, stem, japanese)
     return merge_matches(lines, primary, secondary, coverage, other, duration)
 
 
@@ -403,6 +403,11 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
                     stem = partial_anchors(lines, words, duration)
                     if mix and stem:
                         result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
+        else:
+            attempts.append(words)
+    if result is None and japanese and attempts is not None:
+        if attempts:
+            result = complementary_matches(lines, attempts[0], words, duration, japanese=True)
         else:
             attempts.append(words)
     if result is None and japanese and nextfire:

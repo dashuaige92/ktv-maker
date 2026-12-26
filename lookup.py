@@ -19,7 +19,7 @@ PRESENTATION_TAG = r"(?:official(?: music video| video| audio| mv)?|music video|
 
 
 COVER_TAG = r"(?:cover|cover version|歌ってみた|歌いました|カバー)"
-VIDEO_TAG = rf"(?:{PRESENTATION_TAG}|{COVER_TAG}|(?:original|dance) (?:mv|music video))"
+VIDEO_TAG = rf"(?:{PRESENTATION_TAG}|{COVER_TAG}|a[ -]?capp?ella(?: version)?|(?:original|dance) (?:mv|music video))"
 VIDEO_TAG_AT_EDGE = re.compile(rf"^[\s]*[\[(【]\s*({VIDEO_TAG})\s*[\])】]|"
                                rf"[\[(【]\s*({VIDEO_TAG})\s*[\])】]\s*$", re.I)
 

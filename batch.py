@@ -428,15 +428,16 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
                     error = LyricsNeeded("Confirmed UtaTen lyrics need timing review: " + page)
                     error.public_reason = "we found the UtaTen lyrics but could not align them to the recording"
                     raise error
-                attempted.append(reference)
-                accepted = align_reference(reference, audio, "original mix")
+                attempts = [] if label == "LRCLIB" else None
+                attempted.append((reference, attempts))
+                accepted = align_reference(reference, audio, "original mix", attempts=attempts)
                 if accepted is not None:
                     return accepted
             if attempted:
                 if stem is None:
                     stem = full_vocal_track(audio)
-                for reference in attempted:
-                    accepted = align_reference(reference, stem, "full-vocal stem")
+                for reference, attempts in attempted:
+                    accepted = align_reference(reference, stem, "full-vocal stem", attempts=attempts)
                     if accepted is not None:
                         return accepted
         failure = ("the lyric text we found did not match the vocals" if available
