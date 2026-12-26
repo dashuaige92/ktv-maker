@@ -201,7 +201,7 @@ class Guides:
             yield event(3, pos + r"\1c&H6159FF&" + clip, line)
 
 
-def backdrop(art, output):
+def backdrop(art, output, foreground=None):
     from PIL import Image, ImageDraw, ImageFilter, ImageOps
     bg = ImageOps.fit(art, (480, 270)).filter(ImageFilter.GaussianBlur(25)).resize((1920, 1080))
     bg = Image.blend(bg, Image.new("RGB", bg.size, "#100f1c"), .62)
@@ -209,6 +209,9 @@ def backdrop(art, output):
     for y in range(1080):
         draw.line((0, y, 1920, y), (6, 7, 16, int(157 * min(y / 680, 1))))
     cover = ImageOps.contain(art, (850, 374), Image.Resampling.LANCZOS)
-    bg.paste(cover, ((1920 - cover.width) // 2, 24))
+    if foreground:
+        cover.save(foreground)
+    else:
+        bg.paste(cover, ((1920 - cover.width) // 2, 24))
     draw.line((280, 725, 1640, 725), (255, 255, 255, 46), 2)
     bg.save(output)

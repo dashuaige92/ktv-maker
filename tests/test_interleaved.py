@@ -129,6 +129,32 @@ class TestGuides(unittest.TestCase):
                 run.assert_called_once()
                 self.assertEqual(run.call_args.args[0].name, "ktv.py")
 
+    def test_intro_separates_cover_from_background(self):
+        from PIL import Image
+        with TemporaryDirectory() as folder:
+            source, bg, art = [Path(folder) / name for name in ("source.png", "bg.png", "art.png")]
+            Image.new("RGB", (500, 500), "white").save(source)
+            for guides, height in ((False, 634), (True, 374)):
+                ktv.cover_backdrop(source, bg, interleaved=guides, foreground_path=art)
+                with Image.open(bg) as image:
+                    self.assertLess(max(image.getpixel((960, 200))), 150)
+                with Image.open(art) as image:
+                    self.assertEqual(image.size, (height, height))
+                    self.assertEqual(image.getpixel((0, 0)), (255, 255, 255))
+
+    def test_intro_timeline(self):
+        cues = ktv.video_cues("[offset:100]\n" + SONG, 30)
+        self.assertEqual(cues[0].start, 3100)
+        self.assertEqual(cues[0].segments[0][:2], (3300, 4100))
+        self.assertEqual(cues[-1].end, 8100)
+        self.assertEqual(ktv.video_cues("[00:00.00]hello", 4)[0].end, 7000)
+        ass = ktv.make_ass(cues, FONT)
+        self.assertEqual(ktv.end_screen_window(ass, 33), {"start_seconds": 13, "end_seconds": 33})
+        card = ktv.intro_ass("Night", "Singer", FONT, True)
+        self.assertIn(r"\fad(150,500)", card)
+        self.assertIn("0:00:02.40", card)
+        self.assertEqual(ktv.CARD_END_MS + ktv.ART_FADE_MS, ktv.INTRO_MS)
+
     def test_encode_retry_and_cache(self):
         with TemporaryDirectory() as folder:
             job = Path(folder)
@@ -150,6 +176,10 @@ class TestGuides(unittest.TestCase):
                 video = ktv.render(args)
                 self.assertEqual(ktv.render(args), video)
                 self.assertEqual(encode.call_count, 2)
+                self.assertIn("adelay=3000:all=1", encode.call_args.args[0])
+                args.title = "New title"
+                self.assertNotEqual(ktv.render(args), video)
+                args.title = None
                 self.assertIn("Morning", video.with_name("comment.txt").read_text(encoding="utf8"))
                 translations.write_text(json.dumps({"夜空に星": "Sky", "だって朝が来る": "Dawn"}))
                 self.assertNotEqual(ktv.render(args), video)

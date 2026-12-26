@@ -68,7 +68,7 @@ class LyricFallbackTests(unittest.TestCase):
         title = '【Singer】”青い舟 / Blue Boat" 歌いました'
         self.override.clear()
         self.entries.clear()
-        self.mock("lookup_song", (dict(title=title, artist=None, channel="Singer"), None))
+        self.mock("lookup_song", (dict(title=title, artist=None, channel="Singer", fallback_title=True), None))
         self.utaten.side_effect = [
             [], [(self.plain, "Original Artist", "https://utaten.com/lyric/ja123/")],
         ]
@@ -76,12 +76,21 @@ class LyricFallbackTests(unittest.TestCase):
         attribution = {}
         result = batch.timed_lyrics("fixture", self.audio, 90, SimpleNamespace(nextfire=None),
                                     self.override, self.job, attribution=attribution)
-        self.assertEqual(result[:2], (title, ""))
+        self.assertEqual(result[:2], ("青い舟", "Singer"))
         self.utaten.assert_called_with("青い舟", None)
         self.transcribe.assert_called_once_with(self.plain, self.audio,
                                                 90, "model", self.job, None)
         self.assertEqual(attribution["cover_lyric_credit"], "Original Artist")
         self.subtitles.assert_not_called()
+
+    def test_display_credits(self):
+        clean = batch.display_credits
+        self.assertEqual(clean("Cloud - Lake [Acoustic] (Official MV) #music", "Cloud"),
+                         ("Lake [Acoustic]", "Cloud"))
+        self.assertEqual(clean("雲「湖」MV", ""), ("湖", "雲"))
+        self.assertEqual(clean("Lake | Cover by Sky", ""), ("Lake", "Sky"))
+        self.assertEqual(clean("A - B [4K]", "", "A"), ("B", "A"))
+        self.assertEqual(clean("A - B [4K]", ""), ("A - B", ""))
 
     def test_presentation_tag_is_removed_but_song_version_is_kept(self):
         title = "Lake [Acoustic] [Original MV]"

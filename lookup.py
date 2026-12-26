@@ -24,6 +24,44 @@ VIDEO_TAG_AT_EDGE = re.compile(rf"^[\s]*[\[(【]\s*({VIDEO_TAG})\s*[\])】]|"
                                rf"[\[(【]\s*({VIDEO_TAG})\s*[\])】]\s*$", re.I)
 
 
+def display_credits(title, artist, channel=""):
+    """Clean presentation metadata only after recording and lyric matching."""
+    name = title.strip()
+    while name:
+        before = name
+        name = re.sub(r"\s+#[^\s#]+$", "", name).strip()
+        name = re.sub(r"(?:\s+|(?<=[」』]))(?:official\s+(?:music video|mv|audio|lyric video)|mv|music video)$",
+                      "", name, flags=re.I).strip()
+        if tag := VIDEO_TAG_AT_EDGE.search(name):
+            if not re.fullmatch(COVER_TAG, tag[1] or tag[2], re.I):
+                name = (name[:tag.start()] + name[tag.end():]).strip()
+        if name == before:
+            break
+
+    variants, cover = video_lyric_titles(name, artist, "")
+    if cover:
+        performer = re.search(r"\bcover(?:ed)? by\s+(.+)$", name, re.I)
+        if not performer:
+            performer = re.match(r"^【([^】]+)】", name) if name.endswith(("歌いました", "歌ってみた")) else None
+        if performer and not artist and not re.fullmatch(VIDEO_TAG, performer[1], re.I):
+            artist = performer[1].strip()
+        return (variants[0] if variants else name) or title, artist
+
+    quoted = re.fullmatch(r"([^「『]+?)\s*[「『](.+)[」』]", name)
+    pair = quoted or re.fullmatch(r"(.+?)\s+[-–—|]\s+(.+)", name)
+    if pair:
+        left, right = pair[1].strip(), pair[2].strip()
+        if not artist and channel and credit_key(channel) in (credit_key(left), credit_key(right)):
+            artist = channel
+        if artist and credit_key(left) == credit_key(artist):
+            name = right
+        elif artist and not quoted and credit_key(right) == credit_key(artist):
+            name = left
+        elif not artist and quoted:
+            name, artist = right, left
+    return name or title, artist
+
+
 def video_lyric_titles(title, artist, channel):
     """Return title variants to check as lyric text against the submitted vocals."""
     title = unicodedata.normalize("NFKC", title).strip()
@@ -219,6 +257,8 @@ def lookup_song(video_id: str, duration: float | None, candidate: int | None) ->
         title, artist, matches = inferred_lyric_match(title, duration)
     result = {"id": video_id, "title": title, "artist": artist, "channel": channel,
               "video_title": video_title}
+    if not music and (title == video_title or not artist):
+        result["fallback_title"] = True
     if artist is None:
         result["status"] = "needs_artist_review"
         return result, None

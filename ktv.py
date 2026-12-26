@@ -552,21 +552,52 @@ def audio_duration(path: Path) -> float:
     return float(duration)
 
 
-def cover_backdrop(cover: Path, output: Path, *, interleaved=False) -> None:
+def cover_backdrop(cover: Path, output: Path, *, interleaved=False, foreground_path=None) -> None:
     from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 
     with Image.open(cover) as source:
         art = ImageOps.exif_transpose(source).convert("RGB")
     if interleaved:
         from interleaved import backdrop
-        return backdrop(art, output)
+        return backdrop(art, output, foreground_path)
     # The blurred surround fills the canvas, while the intact cover stays above the sung rows.
     surround = ImageOps.fit(art, (480, 270), Image.Resampling.LANCZOS)
     surround = surround.filter(ImageFilter.GaussianBlur(19)).resize((1920, 1080), Image.Resampling.BICUBIC)
     backdrop = ImageEnhance.Brightness(surround).enhance(0.37)
     foreground = ImageOps.contain(art, (1520, 634), Image.Resampling.LANCZOS)
-    backdrop.paste(foreground, ((1920 - foreground.width) // 2, 40 + (634 - foreground.height) // 2))
+    if foreground_path:
+        foreground.save(foreground_path)
+    else:
+        backdrop.paste(foreground, ((1920 - foreground.width) // 2, 40 + (634 - foreground.height) // 2))
     backdrop.save(output)
+
+
+INTRO_MS = 3000
+ART_FADE_MS = 600
+CARD_END_MS = INTRO_MS - ART_FADE_MS
+
+
+def video_cues(source, duration):
+    cues = parse_lrc(source, audio_end_ms=round(duration * 1000))
+    return [Cue(c.start + INTRO_MS, c.end + INTRO_MS,
+                [(a + INTRO_MS, b + INTRO_MS, text) for a, b, text in c.segments])
+            for c in cues]
+
+
+def intro_ass(title, artist, font_file, interleaved):
+    from PIL import ImageFont
+
+    center = 205 if interleaved else 345
+    lines = []
+    for value, size, y in ((title, 92, center - 35), (artist, 56, center + 58)):
+        if not value:
+            continue
+        text = " ".join(value.split()).translate(str.maketrans("\\{}", "＼｛｝"))
+        face = ImageFont.truetype(str(font_file), size)
+        size = min(size, int(size * 1640 / max(1, face.getlength(text))))
+        lines.append(f"Dialogue: 2,0:00:00.00,{ass_time(CARD_END_MS)},KTV,,0,0,0,,"
+                     rf"{{\an5\pos(960,{y})\q2\fscx100\fs{max(1, size)}\bord4\1c&HFFFFFF&\fad(150,500)}}{text}" + "\n")
+    return "".join(lines)
 
 
 def render(args: argparse.Namespace) -> Path:
@@ -581,7 +612,10 @@ def render(args: argparse.Namespace) -> Path:
             background = choices[int.from_bytes(audio_hash[:8], "big") % len(choices)].resolve()
     font_file = args.font_file.resolve(strict=True)
     duration = audio_duration(audio)
-    cues = parse_lrc(args.lyrics.read_text(encoding="utf-8-sig"), audio_end_ms=round(duration * 1000))
+    source = args.lyrics.read_text(encoding="utf-8-sig")
+    cues = video_cues(source, duration)
+    duration += INTRO_MS / 1000
+    tags = {key.lower(): value for key, value in re.findall(r"(?im)^\s*\[(ti|ar):([^\]\n]+)\]", source)}
     from interleaved import Guides, japanese_song
     guides = None
     layout = getattr(args, "layout", "auto")
@@ -593,6 +627,11 @@ def render(args: argparse.Namespace) -> Path:
         guides = Guides(translations)
     ass = make_ass(cues, font_file, args.font, guides=guides)
     window = end_screen_window(ass, duration)
+    title = getattr(args, "title", None)
+    artist = getattr(args, "artist", None)
+    card = intro_ass(tags.get("ti") if title is None else title,
+                     tags.get("ar") if artist is None else artist, font_file, bool(guides))
+    ass += card
     if window:
         begin = ass_time(round(window["start_seconds"] * 1000))
         end = ass_time(round(window["end_seconds"] * 1000))
@@ -601,11 +640,11 @@ def render(args: argparse.Namespace) -> Path:
                 rf"{{\an5\pos(960,{prompt_y})\fs68\1c&HFFFFFF&}}Want to request a song?"
                 r"\N{\fs45}Comment a YouTube or YouTube Music link."
                 r"\N{\fs37}Like and subscribe for more karaoke!" + "\n")
-    digest = hashlib.sha256(b"ktv-render-v5\0" + audio_hash)
+    digest = hashlib.sha256(b"ktv-render-v6\0" + audio_hash)
     if guides:
         digest.update(b"interleaved-v1")
     if cover:
-        digest.update(b"cover-backdrop-v1\0" + file_digest(cover))
+        digest.update(b"cover-backdrop-v2\0" + file_digest(cover))
     else:
         digest.update(file_digest(background) if background else b"solid")
     digest.update(file_digest(font_file))
@@ -638,9 +677,17 @@ def render(args: argparse.Namespace) -> Path:
     with tempfile.TemporaryDirectory(dir=job) as folder:
         scratch = Path(folder)
         if cover:
-            cover_backdrop(cover, scratch / "cover.png", interleaved=bool(guides))
+            cover_backdrop(cover, scratch / "cover.png", interleaved=bool(guides),
+                           foreground_path=scratch / "art.png" if card else None)
+            if card:
+                # Composite before ASS so the lyric rows stay fully visible throughout.
+                y = "24" if guides else "(714-h)/2"
+                filters = ("[base];movie=art.png,format=rgba,loop=loop=-1:size=1:start=0,"
+                           f"settb=1/30,setpts=N,fade=in:st={CARD_END_MS / 1000}:d={ART_FADE_MS / 1000}:alpha=1[art];"
+                           f"[base][art]overlay=(W-w)/2:{y}," + filters)
             video_input = ["-framerate", "30", "-i", "cover.png"]
-            filters = "format=yuv420p,loop=loop=-1:size=1:start=0,setpts=N/(30*TB)," + filters
+            filters = ("format=yuv420p,loop=loop=-1:size=1:start=0,setpts=N/(30*TB)"
+                       + ("" if card else ",") + filters)
         fonts_dir = scratch / "fonts"
         fonts_dir.mkdir()
         shutil.copyfile(font_file, fonts_dir / ("selected" + font_file.suffix))
@@ -650,7 +697,7 @@ def render(args: argparse.Namespace) -> Path:
             ["ffmpeg", "-hide_banner", "-loglevel", "warning", "-nostdin",
              *video_input, "-i", str(audio), "-map", "0:v:0", "-map", "1:a:0",
              "-vf", filters, "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
-             "-c:a", "aac", "-b:a", "192k", "-t", str(duration), "-shortest",
+             "-af", f"adelay={INTRO_MS}:all=1", "-c:a", "aac", "-b:a", "192k", "-t", str(duration), "-shortest",
              "-movflags", "+faststart",
              "karaoke.mp4"],
             cwd=scratch,
@@ -663,6 +710,8 @@ def render(args: argparse.Namespace) -> Path:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--title")
+    parser.add_argument("--artist")
     parser.add_argument("--audio", required=True, type=Path, help="Karaoke backing track")
     parser.add_argument("--lyrics", required=True, type=Path, help="UTF-8 line-level or enhanced LRC")
     parser.add_argument("--layout", choices=("auto", "classic", "interleaved"), default="auto")

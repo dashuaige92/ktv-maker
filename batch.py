@@ -20,7 +20,7 @@ import os
 import split
 from artwork import source_cover
 from ktv import INLINE, KANA, RUBY, audio_duration, file_digest, parse_lrc
-from lookup import music_video_credits, credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args, video_lyric_titles
+from lookup import display_credits, music_video_credits, credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args, video_lyric_titles
 from lyric_timing import plain_lines, transcribe_lines
 from subtitle_lyrics import caption_lrc
 from upload import DEFAULT_VISIBILITY, VISIBILITIES, save_json
@@ -343,6 +343,12 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
     backing = None
     model = whisper_model(args)
 
+    def resolved(lyric, singer):
+        if metadata.get("fallback_title") and "title" not in override and title == metadata["title"]:
+            name, performer = display_credits(title, singer, metadata.get("channel"))
+            return name, singer if "artist" in override else performer, lyric, backing
+        return title, singer, lyric, backing
+
     def align_reference(reference, track, source, *, attempts=None):
         label, text, credited, url, cover_reference = reference
         print(f"{video_id}: estimating {label} lyric timing on {source}.", flush=True)
@@ -361,7 +367,7 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
             attribution["cover_lyric_credit"] = " ".join(credited.split())[:160]
             if url:
                 attribution["cover_lyric_url"] = url
-        return title, artist or ("" if cover_reference else credited or ""), lyric, backing
+        return resolved(lyric, artist or ("" if cover_reference else credited or ""))
 
     provided = override.get("lyrics")
     video_aliases = []
@@ -465,7 +471,7 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
                         title, artist, duration, override.get("utaten_url", ""), candidates,
                         reference_aliases, allow_romaji)):
                 raise LyricsNeeded("Confirmed UtaTen lyrics need timing review without Whisper")
-            return title, artist or "", lyric, backing
+            return resolved(lyric, artist or "")
     error = LyricsNeeded("No usable timing from timed LRC, published lyrics with Whisper, or verified subtitles.")
     error.public_reason = failure
     raise error
@@ -607,6 +613,9 @@ def enhance_lyrics(lyric, backing, duration, args, job, mix=None):
 
 def render_song(lyric, backing, backdrop, override, job):
     options = ["--layout", override.get("layout", "auto")]
+    for key in ("title", "artist"):
+        if key in override:
+            options.append(f"--{key}={override[key] or ''}")
     if "translations" in override:
         data = json.dumps(override["translations"], ensure_ascii=False, sort_keys=True)
         translations = job / ("translations-" + hashlib.sha256(data.encode()).hexdigest() + ".json")
@@ -704,7 +713,7 @@ def process(video_id, args, override, job):
     print(f"KTV_STAGE {video_id} Artwork", flush=True)
     backdrop = background_options(video_id, title, artist, override, job)
     print(f"KTV_STAGE {video_id} Render", flush=True)
-    video = render_song(lyric, backing, backdrop, override, job)
+    video = render_song(lyric, backing, backdrop, dict(override, title=title, artist=artist), job)
     record = {"id": video_id, "title": title, "status": "rendered",
               "video": str(video), "timing": timing, **attribution}
     window = json.loads(video.with_name("end-screen.json").read_text(encoding="utf-8"))

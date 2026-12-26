@@ -2,6 +2,10 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Opening credits (#73)
+
+Render v6 adds 3 seconds of silence and shifts cues and segments once after parsing. Keep alignment and cached LRCs in recording time. Batch supplies the same credits for the opening card and upload. Only fallback video titles undergo presentation cleanup after matching. Preserve catalog and manual titles. The blurred background remains visible while the credits play. Credits fade out from 1.9 to 2.4 seconds, then album art fades in by the first beat of audio at 3.0 seconds.
+
 ## UtaTen priority (#69)
 
 An exact UtaTen title and artist match or a selected UtaTen page controls lyrics and readings. If the mix and full vocals both fail alignment, flag timing for review. Only unconfirmed search hits may be rejected in favor of recording-verified LRC candidates.
