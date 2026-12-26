@@ -194,24 +194,25 @@ def merge_matches(lines, primary, secondary, coverage, other, duration):
     return format_matches(lines, merged, coverage, duration)
 
 
+def exact_phrase(text):
+    text = unicodedata.normalize("NFKC", RUBY.sub(r"\1", text)).casefold()
+    return "".join(c for c in text if c.isalnum())
+
+
 def exact_anchors(lines, words, duration, *, paired_short=False):
     # A long substring inside another word can pull a repeated phrase
     # away from its sung position. Require unique whole-word placements.
-    def clean(text):
-        text = unicodedata.normalize("NFKC", RUBY.sub(r"\1", text)).casefold()
-        return "".join(c for c in text if c.isalnum())
-
     starts, ends, parts = {}, {}, []
     offset = 0
     for start, end, word in words:
-        part = clean(word)
+        part = exact_phrase(word)
         if part:
             starts[offset] = start
             parts.append(part)
             offset += len(part)
             ends[offset] = end
     stream = "".join(parts)
-    phrases = [clean(line) for line in lines]
+    phrases = [exact_phrase(line) for line in lines]
     if paired_short:
         # Short interjections need two longer anchors and full corroboration.
         if (not all(phrases) or sum(len(p) >= 3 for p in phrases) < 2
@@ -231,7 +232,7 @@ def exact_anchors(lines, words, duration, *, paired_short=False):
         if pos < 0:
             # Only skip absent phrases. An earlier occurrence could mean
             # a missing repeat or a different ordering in this recording.
-            if paired_short or phrase in stream:
+            if len(phrase) < 3 or phrase in stream:
                 return None
             continue
         indices.append(index)
@@ -247,6 +248,8 @@ def exact_anchors(lines, words, duration, *, paired_short=False):
             return None
         cursor = pos
 
+    if paired_short and sum(len(phrases[i]) >= 3 for i in indices) < 2:
+        return None
     rows = [None] * len(lines)
     previous_end = 0
     for index, (left, right) in zip(indices, placements):
@@ -433,7 +436,14 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
         if mix:
             stem = exact_anchors(lines, words, duration, paired_short=True)
             if stem:
-                result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
+                # Both tracks must place every short line. Count only longer
+                # shared phrases toward the two independent timing anchors.
+                shared_long = sum(
+                    left is not None and right is not None and
+                    len(exact_phrase(line)) >= 3
+                    for line, left, right in zip(lines, mix[0], stem[0]))
+                if shared_long >= 2:
+                    result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
     if result is None and japanese and nextfire:
         result = acoustic_line_timing(lines, words, vocals, Path(nextfire), duration)
     return result

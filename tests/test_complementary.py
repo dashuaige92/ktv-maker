@@ -239,3 +239,22 @@ class CompoundTiming(unittest.TestCase):
         self.assertIsNone(align(mix[:2] + mix[3:]))
         self.assertIsNone(align(mix[:2] + [(4, 4.4, "Oh")] + mix[3:]))
         self.assertIsNone(align(mix[:3] + [(4, 4.4, "Oh")] + mix[3:]))
+
+    def test_short_line_with_complementary_long_lines(self):
+        for lines in (["Glass towers", "Blue hills", "Ah", "Red leaves", "Silent harbor"],
+                      ["あさのひかり", "しろいくも", "ね", "あおいうみ", "よるのとばり"]):
+            words = [(i * 3 + 1, i * 3 + 2, line) for i, line in enumerate(lines)]
+            mix = words[:1] + words[2:]
+            stem = words[:3] + words[4:]
+
+            def align(track):
+                with patch("lyric_timing.transcript", return_value=track), \
+                     patch("lyric_timing.match_lines", return_value=None), \
+                     patch("lyric_timing.complementary_matches", return_value=None), \
+                     patch("lyric_timing.recording_readings", return_value=lines):
+                    return transcribe_lines(lines, "stem", 18, None, None, attempts=[mix])
+
+            self.assertIn("[00:07.000]" + lines[2], align(stem))
+            self.assertIsNone(align(stem[:2] + stem[3:]))
+            self.assertIsNone(align(stem[:3] + [(8, 9, lines[2])] + stem[3:]))
+            self.assertIsNone(align(mix))
