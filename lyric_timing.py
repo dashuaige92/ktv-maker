@@ -268,6 +268,60 @@ def exact_line_timing(lines, words, duration, stem=None):
     return None
 
 
+def token_anchors(lines, words, duration):
+    """Allow short insertions only when every published word has one placement."""
+    def tokens(text):
+        text = unicodedata.normalize("NFKC", RUBY.sub(r"\1", text)).casefold()
+        return ["".join(c for c in part if c.isalnum()) for part in text.split()]
+
+    groups = [list(filter(None, tokens(line))) for line in lines]
+    if not groups or any(sum(map(len, group)) < 3 for group in groups):
+        return None
+    expected = [token for group in groups for token in group]
+    stream = []
+    for start, end, word in words:
+        parts = list(filter(None, tokens(word)))
+        if len(parts) > 1:
+            return None
+        if parts:
+            stream.append((parts[0], start, end))
+
+    positions = []
+    cursor = 0
+    for token in expected:
+        while cursor < len(stream) and stream[cursor][0] != token:
+            cursor += 1
+        if cursor == len(stream):
+            return None
+        positions.append(cursor)
+        cursor += 1
+    cursor = len(stream)
+    for token, pos in zip(reversed(expected), reversed(positions)):
+        cursor -= 1
+        while cursor > pos and stream[cursor][0] != token:
+            cursor -= 1
+        if cursor != pos:
+            return None
+
+    rows = []
+    offset = 0
+    previous = 0
+    for group in groups:
+        indices = positions[offset:offset + len(group)]
+        offset += len(group)
+        if indices[-1] - indices[0] + 1 > len(group) + 1:
+            return None
+        for i, pos in enumerate(indices):
+            _, start, end = stream[pos]
+            if not previous <= start < end <= duration:
+                return None
+            if i and pos > indices[i - 1] + 1 and start - previous > 1:
+                return None
+            previous = end
+        rows.append((stream[indices[0]][1], previous + 0.4, 1.0, 0))
+    return rows
+
+
 def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, attempts=None):
     japanese = any(KANA.search(line) for line in lines)
     words = transcript(vocals, model, job, japanese)
@@ -279,6 +333,11 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
             result = complementary_matches(lines, attempts[0], words, duration)
             if result is None:
                 result = exact_line_timing(lines, attempts[0], duration, words)
+            if result is None:
+                primary = token_anchors(lines, attempts[0], duration)
+                secondary = token_anchors(lines, words, duration)
+                if primary and secondary:
+                    result = merge_matches(lines, primary, secondary, 1.0, 1.0, duration)
         else:
             attempts.append(words)
     if result is None and japanese and nextfire:

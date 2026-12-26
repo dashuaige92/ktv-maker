@@ -65,3 +65,26 @@ class ComplementaryTiming(unittest.TestCase):
                 self.assertIn("[00:02.000]Amber", result)
                 self.assertIn("[00:14.000]Willow", result)
                 self.assertIn("[00:16.000]Maple", result)
+
+    def test_insertions_require_unique_words_and_agreeing_tracks(self):
+        lines = ["Amber", "Cedar river", "Amber"]
+        tokens = ["cedarriverbank", "Amber", "hey", "Cedar", "oh", "river", "hey", "Amber"]
+
+        def track(parts, shift=0):
+            return [(shift+i*.5, shift+i*.5+.4, word) for i, word in enumerate(parts)]
+
+        def align(stem):
+            attempts = []
+            with patch("lyric_timing.transcript", side_effect=[track(tokens), stem]):
+                self.assertIsNone(transcribe_lines(lines, "mix", 10, None, None, attempts=attempts))
+                return transcribe_lines(lines, "stem", 10, None, None, attempts=attempts)
+
+        self.assertIn("[00:01.500]Cedar river", align(track(tokens)))
+        self.assertIsNone(align(track(tokens, 2)))
+
+        from lyric_timing import token_anchors
+        for replacement in ("Cedar", "river"):
+            ambiguous = tokens.copy()
+            ambiguous[4] = replacement
+            self.assertIsNone(token_anchors(lines, track(ambiguous), 10))
+        self.assertIsNone(token_anchors(lines, track(tokens[:3] + tokens[4:]), 10))
