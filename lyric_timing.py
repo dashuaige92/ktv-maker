@@ -268,10 +268,13 @@ def exact_line_timing(lines, words, duration, stem=None):
     return None
 
 
-def token_anchors(lines, words, duration, *, partial=False):
+def token_anchors(lines, words, duration, *, partial=False, split_compounds=False):
     """Allow short insertions only when every published word has one placement."""
     def tokens(text):
         text = unicodedata.normalize("NFKC", RUBY.sub(r"\1", text)).casefold()
+        if split_compounds:
+            # Whisper may separate both halves of a hyphenated compound.
+            text = re.sub(r"(?<=\w)[‐‑–—-](?=\w)", " ", text)
         return ["".join(c for c in part if c.isalnum()) for part in text.split()]
 
     groups = [list(filter(None, tokens(line))) for line in lines]
@@ -364,6 +367,8 @@ def partial_anchors(lines, words, duration):
     # A split word can make the token pass mark a whole line absent.
     # Prefer exact phrases only if they retain every existing placement.
     tokens = token_anchors(lines, words, duration, partial=True)
+    if not tokens and any(re.search(r"(?<=\w)[‐‑–—-](?=\w)", line) for line in lines):
+        tokens = token_anchors(lines, words, duration, partial=True, split_compounds=True)
     exact = exact_anchors(lines, words, duration)
     if not tokens:
         return exact
@@ -408,6 +413,13 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
     if result is None and japanese and attempts is not None:
         if attempts:
             result = complementary_matches(lines, attempts[0], words, duration, japanese=True)
+            if result is None:
+                # Repeated passages can pull the character matcher off course.
+                # Verify written forms at word boundaries on both tracks.
+                mix = exact_anchors(lines, attempts[0], duration)
+                stem = exact_anchors(lines, words, duration)
+                if mix and stem:
+                    result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
         else:
             attempts.append(words)
     if result is None and japanese and nextfire:

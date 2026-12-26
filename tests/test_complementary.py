@@ -198,3 +198,29 @@ class ComplementaryTiming(unittest.TestCase):
         from lyric_timing import token_anchors
         words = [(0, 1, "sun"), (1, 2, "lit"), (2, 3, "sky")]
         self.assertIsNone(token_anchors(["sunlit", "sunlitsky"], words, 5, partial=True))
+
+class CompoundTiming(unittest.TestCase):
+    def test_compound_with_insertion(self):
+        from lyric_timing import partial_anchors
+        lines = ["Paper-thin moon", "Silver reeds", "Distant lights"]
+        tokens = "Paper thin oh moon Silver reeds Distant lights".split()
+        words = [(i*.5, i*.5+.4, token) for i, token in enumerate(tokens)]
+        rows, coverage = partial_anchors(lines, words, 10)
+        self.assertEqual(coverage, 1)
+        self.assertEqual(rows[0][0], 0)
+        self.assertIsNone(partial_anchors(lines, words[:1] + words[2:], 10)[0][0])
+
+    def test_written_forms_require_agreement(self):
+        lines = ["あおいそら", "｜灯《あかり》のまち", "ひかるうみ"]
+        words = [(1, 2, lines[0]), (4, 5, "灯のまち"), (7, 8, lines[2])]
+        for shift in (0, 2):
+            stem = [(a+shift, b+shift, t) for a, b, t in words]
+            with patch("lyric_timing.transcript", side_effect=[words, stem]), patch(
+                    "lyric_timing.word_anchors", return_value=([None]*3, 0)):
+                attempts = []
+                self.assertIsNone(transcribe_lines(lines, "mix", 12, None, None, attempts=attempts))
+                result = transcribe_lines(lines, "stem", 12, None, None, attempts=attempts)
+                if shift:
+                    self.assertIsNone(result)
+                else:
+                    self.assertIn("[00:04.000]" + lines[1], result)
