@@ -333,6 +333,20 @@ def token_anchors(lines, words, duration, *, partial=False):
     return rows
 
 
+def partial_anchors(lines, words, duration):
+    # A split word can make the token pass mark a whole line absent.
+    # Prefer exact phrases only if they retain every existing placement.
+    tokens = token_anchors(lines, words, duration, partial=True)
+    exact = exact_anchors(lines, words, duration)
+    if not tokens:
+        return exact
+    if exact and exact[1] > tokens[1] and all(
+            token is None or token == phrase
+            for token, phrase in zip(tokens[0], exact[0])):
+        return exact
+    return tokens
+
+
 def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, attempts=None):
     japanese = any(KANA.search(line) for line in lines)
     words = transcript(vocals, model, job, japanese)
@@ -358,8 +372,8 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
                         result = merge_matches(lines, primary or secondary, rows,
                                                1.0, coverage, duration)
                 if result is None:
-                    mix = token_anchors(lines, attempts[0], duration, partial=True)
-                    stem = token_anchors(lines, words, duration, partial=True)
+                    mix = partial_anchors(lines, attempts[0], duration)
+                    stem = partial_anchors(lines, words, duration)
                     if mix and stem:
                         result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
         else:
