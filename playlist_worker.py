@@ -374,6 +374,49 @@ def defer_track(db, item, channel, now):
     b.put(db, key, str(retry_at))
 
 
+def process_or_resume(db, item, args, override, job, meter, config):
+    """Called under the job lock. A receipt always wins over a staged render."""
+    video = item["video"]
+    key = "prepared:" + video
+    receipt = job / f"upload-{args.channel}.json"
+    saved = b.get(db, key)
+    record = None
+    if saved and not receipt.exists():
+        candidate = json.loads(saved)
+        path = Path(candidate["video"])
+        if (candidate["id"] == video and candidate["privacy"] == args.privacy
+                and path.is_file() and batch.file_digest(path).hex() == candidate["sha256"]):
+            record = candidate
+    if record is None:
+        if saved:
+            with db:
+                db.execute("DELETE FROM settings WHERE key=?", (key,))
+        args.prepare_only = True
+        record = batch.process(video, args, override, job)
+        if "url" in record:
+            return record
+        with db:
+            b.put(db, key, json.dumps(record))
+
+    # Intake runs independently during long alignment and rendering stages.
+    plan = scheduling.schedule(db, meter, config)
+    first = b.next_track(db, int(time.time()))
+    if (not plan["background" if item["bulk"] else "single"]
+            or not first or first["track"] != item["track"]
+            or (item["bulk"] and db.execute(
+                "SELECT 1 FROM requests WHERE phase='collect' LIMIT 1").fetchone())):
+        LOG.info("Prepared %s, waiting for upload capacity or priority", video)
+        return None
+    meter.charge(1, "Upload channel checks")
+    title = record.pop("upload_title")
+    print(f"{record['title']}: uploading as {args.privacy}", flush=True)
+    result = batch.publish(record, title, args.channel)
+    save_json(receipt, json.dumps(result, ensure_ascii=False))
+    with db:
+        db.execute("DELETE FROM settings WHERE key=?", (key,))
+    return result
+
+
 def process_backlog(session, config, options, db, meter, verified=False):
     channel, failed_id = config["channel"], config["failed"]
     args = SimpleNamespace(
@@ -389,14 +432,16 @@ def process_backlog(session, config, options, db, meter, verified=False):
             raise b.BudgetReached("reserving capacity for polling and feedback")
         if not housekeeping.ready(batch.JOBS.parent):
             break
-        item = b.claim(db, int(time.time()))
+        item = b.claim(db, int(time.time()), preparing=not plan["background"])
         if item is None:
             break
         video = item["video"]
         job = batch.JOBS / video
         try:
             cached = (job / f"upload-{channel}.json").is_file()
-            if not cached and not plan["background" if item["bulk"] else "single"]:
+            if not cached and (not plan["prepare" if item["bulk"] else "single"]
+                               or (item["bulk"] and not plan["background"]
+                                   and b.buffered(db) >= b.BUFFER_SIZE)):
                 LOG.info("Upload deferred: %s", plan["reason"])
                 break
             if item["bulk"] and not cached:
@@ -406,10 +451,10 @@ def process_backlog(session, config, options, db, meter, verified=False):
                 verified = True
             job.mkdir(parents=True, exist_ok=True)
             with FileLock(str(job / "job.lock"), timeout=0):
-                # Include the upload subprocess's channel check. Uploads have a separate cap.
-                meter.charge(1, "Upload channel checks")
                 try:
-                    record = batch.process(video, args, options.get(video, {}), job)
+                    record = process_or_resume(db, item, args, options.get(video, {}), job, meter, config)
+                    if record is None:
+                        break
                 except batch.GpuPending as pending:
                     with db:
                         b.put(db, "gpu:" + video, str(pending))
@@ -487,9 +532,11 @@ def run_cycle(session, config, options, mode="both"):
                         if (os.getenv("KTV_GPU_REMOTE") != "1"
                                 or split.provider_name(provider) != "mel-band"):
                             db.execute("DELETE FROM settings WHERE key=?", (key,))
-            if mode == "process" and b.next_track(db, int(time.time())) is None:
+            if mode == "process":
+                plan = scheduling.schedule(db, meter, config)
                 from discovery import admit
-                if not admit(batch.JOBS.parent, db, channel, scheduling.schedule(db, meter, config)):
+                if (b.next_track(db, int(time.time()), preparing=not plan["background"]) is None
+                        and not admit(batch.JOBS.parent, db, channel, plan)):
                     from catalogue import run_one
                     run_one(config, db, meter, session)
                     LOG.info("No ready tracks")

@@ -728,8 +728,10 @@ def process(video_id, args, override, job):
             transition = {"preserve": preserve, "previous": previous, "replacement": record, "upload_title": upload_title}
             save_json(pending, json.dumps(transition, ensure_ascii=False))
             return finish_replacement(state, pending, args.channel, preserve=preserve)
-        print(f"{title}: uploading as {args.privacy}", flush=True)
         record["lyric_comment"] = lyric_comment.prepare(job, lyric, override)
+        if getattr(args, "prepare_only", False):
+            return dict(record, upload_title=upload_title)
+        print(f"{title}: uploading as {args.privacy}", flush=True)
         record = publish(record, upload_title, args.channel)
         save_json(state, json.dumps(record, ensure_ascii=False))
     return record

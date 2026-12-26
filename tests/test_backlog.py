@@ -244,17 +244,48 @@ class BacklogTests(unittest.TestCase):
         with self.db() as db:
             self.assertFalse(b.next_track(db, 100)["bulk"])
 
+    def render(self, video, args, override, job):
+        self.assertTrue(args.prepare_only)
+        self.calls.append(video)
+        path = job / "render.mp4"
+        path.write_bytes(video.encode())
+        return dict(id=video, video=str(path), upload_title=video, title=video, privacy=args.privacy,
+                    sha256=w.batch.file_digest(path).hex())
+
     def test_paced_playlist_yields_to_single_then_waits(self):
-        stamps = []
-        def record(video, *args):
+        stamps, published = [], []
+        def publish(record, title, channel):
             stamps.append(time.time())
-            return self.process(video, *args)
-        with patch.object(upload, "upload_times", return_value=stamps), patch.object(w.batch, "process", record):
+            published.append(title)
+            return dict(record, url="https://youtu.be/" + title)
+        with patch.object(upload, "upload_times", return_value=stamps), patch.object(
+                w.batch, "process", self.render), patch.object(w.batch, "publish", publish):
             self.cycle()
             self.api.inputs.append(comment("b", "https://youtu.be/otherSong01", "two"))
             self.cycle()
             self.cycle()
-            self.assertEqual(self.calls, [self.ids[0], "otherSong01"])
+            self.assertEqual(published, [self.ids[0], "otherSong01"])
+            self.assertEqual(self.calls, [self.ids[0], self.ids[1], "otherSong01", self.ids[2]])
+            with self.db() as db:
+                self.assertEqual(b.buffered(db), 2)
+            stamps[:] = [time.time()-1100]
+            self.cycle()
+            self.assertEqual(published[-1], self.ids[1])
+            self.assertEqual(self.calls.count(self.ids[1]), 1)
+
+    def test_viewer_arrives_during_render(self):
+        def interrupt(video, *args):
+            with self.db() as db:
+                b.submit(db, "late", "", "viewer", "otherSong01")
+                b.page(db, db.execute("SELECT * FROM requests WHERE comment='late'").fetchone(),
+                       ["otherSong01"])
+            return self.render(video, *args)
+        with patch.object(w.batch, "process", interrupt), patch.object(w.batch, "publish") as publish:
+            self.cycle()
+            publish.assert_not_called()
+        with self.db() as db:
+            self.assertEqual(b.next_track(db, int(time.time()))["video"], "otherSong01")
+            self.assertEqual(b.buffered(db), 1)
 
     def test_channel_limit_stops_new_work(self):
         with patch.object(w.batch, "process", side_effect=ValueError("uploadLimitExceeded")) as proc:

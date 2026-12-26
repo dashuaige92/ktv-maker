@@ -76,10 +76,11 @@ def schedule(db, meter, config, now=None):
         holds.append((reset, "Viewer upload calls"))
     if remaining < floor + VIEWER_UNITS + TRACK_UNITS:
         holds.append((reset, "Viewer API reserve"))
+    prepare = not holds
     if due > now:
         holds.append((due, "Upload pacing"))
     next_at, reason = max(holds, key=lambda h: h[0], default=(now, "Ready"))
-    return dict(single=single, background=not holds, reason=reason, balance=balance,
+    return dict(single=single, prepare=prepare, background=not holds, reason=reason, balance=balance,
                 next_at=math.ceil(next_at), expires=math.ceil(recent[0]+DAY) if recent else None,
                 pause=pause if pause > now else 0, uploads=total, capacity=cap, target=target,
                 protected=min(cap-target, max(0, cap-total), max(0, left)), inserts=left,

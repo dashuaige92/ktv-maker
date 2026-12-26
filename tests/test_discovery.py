@@ -56,6 +56,23 @@ class DiscoveryTest(unittest.TestCase):
             b.page(db, row, [name])
             self.assertEqual(b.next_track(db, 100)["video"], name)
 
+    def test_two_automatic_slots_during_pacing(self):
+        import backlog as b
+        db = b.open_db(self.root, "ch")
+        self.addCleanup(db.close)
+        (self.root/"automatic.enabled").touch()
+        d.receive(self.root, dict(version=1, revision=1, songs=[song(i) for i in range(3)]))
+        plan = dict(background=False, prepare=True)
+        for i in range(2):
+            self.assertTrue(d.admit(self.root, db, "ch", plan))
+            item = b.claim(db, 100, preparing=True)
+            self.assertEqual(item["video"], f"{i:011}")
+            with db:
+                b.put(db, "prepared:"+item["video"], "{}")
+        self.assertFalse(d.admit(self.root, db, "ch", plan))
+        self.assertIsNone(b.next_track(db, 100, preparing=True))
+        self.assertEqual(b.next_track(db, 100)["video"], "00000000000")
+
     def test_full_pool_and_budget(self):
         rows = []
         for category, target in d.TARGET.items():

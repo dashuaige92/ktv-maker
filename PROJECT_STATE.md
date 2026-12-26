@@ -9,7 +9,7 @@ An exact UtaTen title and artist match or a selected UtaTen page controls lyrics
 ## Live discovery (#71)
 
 Oracle work/automatic.enabled gates new admissions from the ranked snapshot.
-One at a time behind requests and playlists. PC daily research (#70) refreshes
+Up to two automatic songs behind requests and playlists (#72). The worker can render during pacing and checks priority again before publishing. PC research (#70) refreshes
 the snapshot. Syncing while enabled affects future public uploads.
 
 ## PC curator (#68)

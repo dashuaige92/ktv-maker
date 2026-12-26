@@ -159,7 +159,16 @@ def page(db, request, videos, token="", error=None):
                   f"I’ll post progress here every {PROGRESS} songs and when finished.")
 
 
-def next_track(db, now):
+BUFFER_SIZE = 2
+
+
+def buffered(db):
+    return db.execute("""SELECT count(DISTINCT t.video) FROM tracks t
+        JOIN requests r ON r.id=t.request JOIN settings s ON s.key='prepared:'||t.video
+        WHERE r.phase='ready' AND t.result IS NULL""").fetchone()[0]
+
+
+def next_track(db, now, preparing=False):
     # Rank before excluding deferred tracks. GPU waits still occupy priority places.
     return db.execute("""
         WITH served AS (SELECT author,max(turn) AS last FROM requests
@@ -173,19 +182,22 @@ def next_track(db, now):
         ranked AS (
             SELECT *, (bundle OR row_number() OVER (
                 PARTITION BY author,bundle ORDER BY id,track)>3) AS bulk FROM pending)
-        SELECT * FROM ranked
-        WHERE NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='gpu:'||ranked.video)
+        SELECT ranked.* FROM ranked
+        LEFT JOIN settings prepared ON prepared.key='prepared:'||ranked.video
+        WHERE (NOT ? OR NOT bulk OR prepared.key IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='gpu:'||ranked.video)
         AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.key='wait:'||ranked.video
                          AND CAST(s.value AS INTEGER)>?)
-        ORDER BY bulk,(author='system:auto'),last_turn,turn,id,track LIMIT 1""", (now,)).fetchone()
+        ORDER BY bulk,(author='system:auto'),(bulk AND prepared.key IS NULL),
+                 last_turn,turn,id,track LIMIT 1""", (preparing, now)).fetchone()
 
 
-def claim(db, now):
+def claim(db, now, preparing=False):
     # Serialize selection with dashboard cancellations. The worker process lock
     # guarantees one active consumer. Never hold a database lock during conversion.
     with db:
         db.execute("BEGIN IMMEDIATE")
-        item = next_track(db, now)
+        item = next_track(db, now, preparing)
         if item:
             put(db, "processing_track", str(item["track"]))
         return item

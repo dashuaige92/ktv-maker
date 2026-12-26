@@ -161,7 +161,7 @@ def receive(root, data):
 def admit(root, db, channel, plan):
     """Worker lock held. Serialize the final idle check with intake."""
     import backlog
-    if not plan["background"] or not (root/"automatic.enabled").is_file():
+    if not plan.get("prepare", plan["background"]) or not (root/"automatic.enabled").is_file():
         return False
     try:
         data = json.loads((root/"discovery-preview.json").read_bytes())
@@ -172,7 +172,13 @@ def admit(root, db, channel, plan):
         return False
     with db:
         db.execute("BEGIN IMMEDIATE")
-        if db.execute("SELECT 1 FROM requests WHERE phase IN ('collect','ready') LIMIT 1").fetchone():
+        if db.execute("""SELECT 1 FROM requests WHERE phase IN ('collect','ready')
+                       AND author!='system:auto' LIMIT 1""").fetchone():
+            return False
+        active = db.execute("""SELECT count(*) FROM requests
+                             WHERE phase='ready' AND author='system:auto'""").fetchone()[0]
+        if active >= backlog.BUFFER_SIZE or backlog.next_track(
+                db, int(time.time()), preparing=not plan["background"]):
             return False
         seen = {row[0] for row in db.execute("SELECT DISTINCT video FROM tracks")}
         for video in videos:
