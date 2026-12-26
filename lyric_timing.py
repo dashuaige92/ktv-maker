@@ -502,6 +502,14 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
             stem = lead_anchors(leads, words, duration)
             if mix and stem and mix[1] == stem[1] == 1.0:
                 result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
+            elif stem and stem[1] == 1.0 and all(exact_phrase(line) for line in leads):
+                # The mix may contain the published responses in full while
+                # the isolated vocal has only the lead. Use lead onsets.
+                full = exact_anchors(lines, previous, duration,
+                                     paired_short=any(len(exact_phrase(line)) < 3
+                                                      for line in lines))
+                if full and full[1] == 1.0:
+                    result = merge_matches(lines, stem[0], full[0], 1.0, 1.0, duration)
     if result is None and previous is not None:
         result = spelling_matches(lines, previous, words, duration)
     if result is None and japanese and nextfire:

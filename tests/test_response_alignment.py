@@ -28,3 +28,19 @@ class ResponseAlignment(unittest.TestCase):
 
     def test_incomplete_stem(self):
         self.assertIsNone(self.align("(echo)", missing=True))
+
+    def test_full_response_in_mix_only(self):
+        for lead, response, tail in [("Silver", "call again", "river"),
+                                     ("きらり", "もういちど", "ひかる")]:
+            lines = [f"{lead} ({response}) {tail}", "Clouds gather", "Oh"]
+            mix = [(1, 2, lead), (2, 4, response), (4, 5, tail), (6, 7, lines[1]), (8, 9, lines[2])]
+            for onset, expected in [(1.2, True), (1.9, False)]:
+                stem = [(onset, 5, lead + tail), *mix[-2:]]
+                with patch("lyric_timing.transcript", return_value=stem), \
+                        patch("lyric_timing.match_lines", return_value=None), \
+                        patch("lyric_timing.complementary_matches", return_value=None):
+                    result = transcribe_lines(lines, None, 10, None, None, attempts=[mix])
+                if expected:
+                    self.assertIn("[00:01.200]" + lines[0], result)
+                else:
+                    self.assertIsNone(result)
