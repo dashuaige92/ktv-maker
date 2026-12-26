@@ -555,3 +555,9 @@ of magnitude of source views, capped at 20 points. Channel performance
 feedback is deferred. Snapshot quotas still apply to the larger pool.
 
 Run python -m unittest discover -s tests -p test_curator.py offline.
+
+## Optional PC inference
+
+Oracle preparers set `KTV_INFERENCE_REMOTE=1`. The existing restricted SSH key can open an `inference-v1` session. It serves the private Oracle work/inference.sock, sending 16 kHz mono float samples for Whisper Medium, Whisper Base or NextFire. Oracle validates request hashes, timestamps and emission dimensions before using replies. CPU inference handles outages, custom Medium snapshots and unsupported configurations. UtaTen readings, transcript checks, forced alignment and publication stay on Oracle. The two preparers share one inference client. GPU numerical results can differ from CPU results.
+
+Use a Windows Python 3.11 CUDA PyTorch 2.8 environment with filelock. Install transformers==4.57.6, faster-whisper==1.2.1, ctranslate2==4.9.2 and numpy==2.3.5 into work/infer-deps using pip --target. Mirror Oracle's NextFire and Systran Medium snapshot directories under the models root and its Whisper Base files into work/whisper-base. Run `python gpu_inference.py test MODELS_ROOT` for synthetic CUDA checks, then `pythonw gpu_inference.py USER@HOST MODELS_ROOT` at login with the existing pinned host and ktv-gpu key. No Windows scheduler is needed. Disable the shortcut and exit the client to return to CPU inference.

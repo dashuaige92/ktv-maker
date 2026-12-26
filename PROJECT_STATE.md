@@ -2,6 +2,10 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## PC inference (#76)
+
+Both Oracle preparers enable KTV_INFERENCE_REMOTE. The Windows login shortcut KTV Inference starts gpu_inference.py from ktv-verify alongside the separate stem tray. Keep this checkout available. Inspect work/inference-client.log there for actual CUDA timings. Oracle retains UtaTen, evidence selection, alignment decisions and uploads. Offline or invalid replies fall back to CPU. See README for setup.
+
 ## Concurrent processing (#75)
 
 Oracle runs ktv-worker and ktv-secondary for preparation and ktv-publish for paced uploads. Keep intake separate. The PC remains a GPU client only. Request separation as soon as duration passes validation. Re-resolve lyric references on retry and reuse only successful timing bound to the recording, transcript, reference including ruby, timing code and model inputs. Raw LRC files never qualify. Check all three timers after release.

@@ -2,6 +2,7 @@
 
 from difflib import SequenceMatcher
 import hashlib
+import os
 import json
 from pathlib import Path
 import re
@@ -142,7 +143,6 @@ def format_matches(lines, rows, coverage, duration):
 
 
 def cpu_threads():
-    import os
     cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
     return max(1, min(int(os.getenv("OMP_NUM_THREADS", "4")), 4, cores or 1))
 
@@ -159,10 +159,16 @@ def transcript(vocals, model, job, japanese):
     if cache.is_file():
         words = json.loads(cache.read_text(encoding="utf-8"))
     else:
-        recognizer = WhisperModel(str(model), device="cpu", compute_type="int8", cpu_threads=cpu_threads())
-        segments, _ = recognizer.transcribe(str(vocals), language=language, beam_size=5,
-                                           word_timestamps=True, condition_on_previous_text=False)
-        words = [(word.start, word.end, word.word) for segment in segments for word in segment.words or []]
+        words = None
+        if os.getenv("KTV_INFERENCE_REMOTE") == "1" and model.name == "08e178d48790749d25932bbc082711ddcfdfbc4f":
+            from faster_whisper.audio import decode_audio
+            from gpu_inference import remote
+            words = remote("medium-ja" if japanese else "medium-auto", decode_audio(str(vocals)))
+        if words is None:
+            recognizer = WhisperModel(str(model), device="cpu", compute_type="int8", cpu_threads=cpu_threads())
+            segments, _ = recognizer.transcribe(str(vocals), language=language, beam_size=5,
+                                               word_timestamps=True, condition_on_previous_text=False)
+            words = [(word.start, word.end, word.word) for segment in segments for word in segment.words or []]
         save_json(cache, json.dumps(words, ensure_ascii=False))
     return words
 
@@ -557,7 +563,8 @@ def acoustic_line_timing(lines, words, vocals, model, duration):
     print("Refining incomplete transcript anchors with whole-song NextFire alignment.", flush=True)
     torch.set_num_threads(cpu_threads())
     config = AlignmentConfig(models=ModelPaths(ctc_model_path=model))
-    infer, vocab, blank = _ctc_inference(config)
+    from gpu_inference import ctc
+    infer, vocab, blank = ctc(config, _ctc_inference)
     profile = LANGUAGES["ja-en"]
     tokens, boundaries = [], [0]
     for line in lines:

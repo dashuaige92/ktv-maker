@@ -153,6 +153,10 @@ def listen(host, stop=None):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["serve"]:
+        if os.environ.get("SSH_ORIGINAL_COMMAND") == "inference-v1":
+            from gpu_inference import relay
+            relay()
+            raise SystemExit
         channel = json.loads((WORK / "playlist-worker.json").read_text())["channel"]
         db_path = WORK / "playlist-jobs" / f"backlog-{channel}.sqlite3"
         connection = sqlite3.connect(db_path.as_uri() + "?mode=rw", uri=True, timeout=15)

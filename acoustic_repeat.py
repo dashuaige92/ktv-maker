@@ -147,7 +147,8 @@ def confirm_borderline(source, cues, proposals, flags, duration, vocals, small):
     from ktv import KANA
 
     voice = decode_audio(str(vocals), sampling_rate=16000)
-    engine = WhisperModel(str(small), device="cpu", compute_type="int8", cpu_threads=cpu_threads())
+    from gpu_inference import remote
+    engine = None
     confirmed = []
     for candidate in proposals:
         right, index, first, second = candidate
@@ -156,11 +157,16 @@ def confirm_borderline(source, cues, proposals, flags, duration, vocals, small):
             continue
         left = max(0, first[0].start-500)
         stop = min(duration, second[-1].end+500)
-        segments, _ = engine.transcribe(voice[left*16:stop*16], word_timestamps=True,
-                                        language="ja" if KANA.search(source) else None,
-                                        beam_size=1, condition_on_previous_text=False)
-        words = [(w.start+left/1000, w.end+left/1000, w.word)
-                 for segment in segments for w in segment.words or []]
+        samples = voice[left*16:stop*16]
+        language = "ja" if KANA.search(source) else None
+        words = remote("base-ja" if language else "base-auto", samples)
+        if words is None:
+            if engine is None:
+                engine = WhisperModel(str(small), device="cpu", compute_type="int8", cpu_threads=cpu_threads())
+            segments, _ = engine.transcribe(samples, word_timestamps=True, language=language,
+                                             beam_size=1, condition_on_previous_text=False)
+            words = [(w.start, w.end, w.word) for segment in segments for w in segment.words or []]
+        words = [(a+left/1000, b+left/1000, word) for a, b, word in words]
         _, matches = find_repeats(source, words, flags, duration)
         if any(r == right and i == index and abs(b[0].start-second[0].start) < 600
                for r, i, _, b in matches):
@@ -169,6 +175,8 @@ def confirm_borderline(source, cues, proposals, flags, duration, vocals, small):
 
 
 def main():
+    from gpu_inference import install_ctc
+    install_ctc()
     import sys
     from lyric_repeats import repeat_draft
     lyric, enhanced, vocals, model, small = map(Path, sys.argv[1:6])

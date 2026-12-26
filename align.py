@@ -356,6 +356,8 @@ def export_alignment(directory, cues, original, lead, masks, windows, routes, al
 
 
 def main():
+    from gpu_inference import install_ctc
+    install_ctc()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mix", type=Path, help="Original full recording for suspect lead windows")
     parser.add_argument("--vocals", type=Path, required=True)
