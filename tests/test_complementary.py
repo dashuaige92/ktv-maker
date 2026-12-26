@@ -46,3 +46,22 @@ class ComplementaryTiming(unittest.TestCase):
         for tokens in (["Amber", "Cedar", "Cedar", "River"], ["Amber", "Cedarwood", "River"]):
             words = [(2*i, 2*i+1, token) for i, token in enumerate(tokens)]
             self.assertIsNone(exact_line_timing(lines, words, 20))
+
+    def test_unique_whole_words_with_complementary_omissions(self):
+        lines = ["Amber", "Cedar", "River", "Amber", "Willow", "Maple"]
+        tokens = ["cedarriverbank", "Amber", "oh", "Cedar", "oh", "River",
+                  "Amber", "Willow", "Maple"]
+        def track(skip):
+            return [(2*i, 2*i+1, token) for i, token in enumerate(tokens) if token != skip]
+
+        for missing in ("Maple", "Willow"):
+            attempts = []
+            with patch("lyric_timing.transcript", side_effect=[track("Willow"), track(missing)]):
+                self.assertIsNone(transcribe_lines(lines, "mix", 20, None, None, attempts=attempts))
+                result = transcribe_lines(lines, "stem", 20, None, None, attempts=attempts)
+            if missing == "Willow":
+                self.assertIsNone(result)
+            else:
+                self.assertIn("[00:02.000]Amber", result)
+                self.assertIn("[00:14.000]Willow", result)
+                self.assertIn("[00:16.000]Maple", result)

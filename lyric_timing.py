@@ -171,6 +171,10 @@ def complementary_matches(lines, mix, stem, duration):
     # for the recording and agreement wherever both have a line.
     primary, coverage = word_anchors(lines, mix, False)
     secondary, other = word_anchors(lines, stem, False)
+    return merge_matches(lines, primary, secondary, coverage, other, duration)
+
+
+def merge_matches(lines, primary, secondary, coverage, other, duration):
     if min(coverage, other) < 0.65:
         return None
     merged = []
@@ -190,7 +194,7 @@ def complementary_matches(lines, mix, stem, duration):
     return format_matches(lines, merged, coverage, duration)
 
 
-def exact_line_timing(lines, words, duration):
+def exact_anchors(lines, words, duration):
     # A long substring inside another word can pull a repeated phrase
     # away from its sung position. Require unique whole-word placements.
     def clean(text):
@@ -213,17 +217,24 @@ def exact_line_timing(lines, words, duration):
 
     # Earliest and latest complete placements must agree, including repeats.
     placements = []
+    indices = []
     cursor = 0
-    for phrase in phrases:
+    for index, phrase in enumerate(phrases):
         pos = stream.find(phrase, cursor)
         while pos >= 0 and (pos not in starts or pos + len(phrase) not in ends):
             pos = stream.find(phrase, pos + 1)
         if pos < 0:
-            return None
+            # Only skip absent phrases. An earlier occurrence could mean
+            # a missing repeat or a different ordering in this recording.
+            if phrase in stream:
+                return None
+            continue
+        indices.append(index)
         cursor = pos + len(phrase)
         placements.append((pos, cursor))
     cursor = len(stream)
-    for phrase, (expected, _) in zip(reversed(phrases), reversed(placements)):
+    for index, (expected, _) in zip(reversed(indices), reversed(placements)):
+        phrase = phrases[index]
         pos = stream.rfind(phrase, 0, cursor)
         while pos >= 0 and (pos not in starts or pos + len(phrase) not in ends):
             pos = stream.rfind(phrase, 0, pos + len(phrase) - 1)
@@ -231,15 +242,30 @@ def exact_line_timing(lines, words, duration):
             return None
         cursor = pos
 
-    rows = []
+    rows = [None] * len(lines)
     previous_end = 0
-    for left, right in placements:
+    for index, (left, right) in zip(indices, placements):
         start, end = starts[left], ends[right]
         if not previous_end <= start < end <= duration:
             return None
-        rows.append((start, end + 0.4, 1.0, 0))
+        rows[index] = (start, end + 0.4, 1.0, 0)
         previous_end = end
-    return format_matches(lines, rows, 1.0, duration)
+    coverage = sum(len(phrases[i]) for i in indices) / sum(map(len, phrases))
+    return rows, coverage
+
+
+def exact_line_timing(lines, words, duration, stem=None):
+    primary = exact_anchors(lines, words, duration)
+    if primary and all(primary[0]):
+        return format_matches(lines, *primary, duration)
+    if stem is None:
+        return None
+    secondary = exact_anchors(lines, stem, duration)
+    if secondary and all(secondary[0]):
+        return format_matches(lines, *secondary, duration)
+    if primary and secondary:
+        return merge_matches(lines, primary[0], secondary[0], primary[1], secondary[1], duration)
+    return None
 
 
 def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, attempts=None):
@@ -252,8 +278,7 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
         if attempts:
             result = complementary_matches(lines, attempts[0], words, duration)
             if result is None:
-                result = (exact_line_timing(lines, attempts[0], duration)
-                          or exact_line_timing(lines, words, duration))
+                result = exact_line_timing(lines, attempts[0], duration, words)
         else:
             attempts.append(words)
     if result is None and japanese and nextfire:
