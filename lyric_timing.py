@@ -194,7 +194,7 @@ def merge_matches(lines, primary, secondary, coverage, other, duration):
     return format_matches(lines, merged, coverage, duration)
 
 
-def exact_anchors(lines, words, duration):
+def exact_anchors(lines, words, duration, *, paired_short=False):
     # A long substring inside another word can pull a repeated phrase
     # away from its sung position. Require unique whole-word placements.
     def clean(text):
@@ -212,7 +212,12 @@ def exact_anchors(lines, words, duration):
             ends[offset] = end
     stream = "".join(parts)
     phrases = [clean(line) for line in lines]
-    if not phrases or any(len(phrase) < 3 for phrase in phrases):
+    if paired_short:
+        # Short interjections need two longer anchors and full corroboration.
+        if (not all(phrases) or sum(len(p) >= 3 for p in phrases) < 2
+                or not any(len(p) < 3 for p in phrases)):
+            return None
+    elif not phrases or any(len(phrase) < 3 for phrase in phrases):
         return None
 
     # Earliest and latest complete placements must agree, including repeats.
@@ -226,7 +231,7 @@ def exact_anchors(lines, words, duration):
         if pos < 0:
             # Only skip absent phrases. An earlier occurrence could mean
             # a missing repeat or a different ordering in this recording.
-            if phrase in stream:
+            if paired_short or phrase in stream:
                 return None
             continue
         indices.append(index)
@@ -385,6 +390,7 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
     if japanese:
         lines = recording_readings(lines, words)
     result = match_lines(lines, words, duration, japanese)
+    previous = attempts[0] if attempts else None
     if result is None and not japanese and attempts is not None:
         if attempts:
             result = complementary_matches(lines, attempts[0], words, duration)
@@ -422,6 +428,12 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
                     result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
         else:
             attempts.append(words)
+    if result is None and previous is not None:
+        mix = exact_anchors(lines, previous, duration, paired_short=True)
+        if mix:
+            stem = exact_anchors(lines, words, duration, paired_short=True)
+            if stem:
+                result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
     if result is None and japanese and nextfire:
         result = acoustic_line_timing(lines, words, vocals, Path(nextfire), duration)
     return result

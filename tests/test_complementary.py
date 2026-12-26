@@ -224,3 +224,18 @@ class CompoundTiming(unittest.TestCase):
                     self.assertIsNone(result)
                 else:
                     self.assertIn("[00:04.000]" + lines[1], result)
+
+    def test_short_line_requires_unique_agreement_on_both_tracks(self):
+        lines = ["Copper sky", "Oh", "Violet rain"]
+        mix = [(1, 2, lines[0]), (2.3, 2.5, "hey"), (3, 3.4, "Oh"), (5, 5.3, "hey"), (6, 7, lines[2])]
+
+        def align(stem):
+            with patch("lyric_timing.transcript", side_effect=[mix, stem]):
+                attempts = []
+                self.assertIsNone(transcribe_lines(lines, "mix", 10, None, None, attempts=attempts))
+                return transcribe_lines(lines, "stem", 10, None, None, attempts=attempts)
+
+        self.assertIn("[00:03.000]Oh", align(list(mix)))
+        self.assertIsNone(align(mix[:2] + mix[3:]))
+        self.assertIsNone(align(mix[:2] + [(4, 4.4, "Oh")] + mix[3:]))
+        self.assertIsNone(align(mix[:3] + [(4, 4.4, "Oh")] + mix[3:]))
