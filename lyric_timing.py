@@ -290,16 +290,28 @@ def token_anchors(lines, words, duration, *, partial=False):
         # when an insertion elsewhere prevents exact phrase matching.
         # Never consume a reference token or choose between overlapping joins.
         vocabulary = {word for group in groups for word in group}
-        joins = set()
-        for i, ((left, start, end), (right, onset, stop)) in enumerate(zip(stream, stream[1:])):
-            if (left not in vocabulary and right not in vocabulary
-                    and left + right in vocabulary and 0 <= start < end == onset < stop <= duration):
-                if i - 1 in joins:
-                    return None
-                joins.add(i)
-        stream = [(word + stream[i+1][0], start, stream[i+1][2]) if i in joins
-                  else (word, start, end)
-                  for i, (word, start, end) in enumerate(stream) if i - 1 not in joins]
+        joined = []
+        consumed = 0
+        for i, (left, start, end) in enumerate(stream):
+            if left not in vocabulary and 0 <= start < end <= duration:
+                combined = left
+                stop = end
+                for j in range(i + 1, min(i + 3, len(stream))):
+                    right, onset, finish = stream[j]
+                    if right in vocabulary or not stop == onset < finish <= duration:
+                        break
+                    combined += right
+                    stop = finish
+                    if combined in vocabulary:
+                        # Also check starts inside a previous join and longer
+                        # alternatives at the same start before accepting it.
+                        if i < consumed:
+                            return None
+                        joined.append((combined, start, stop))
+                        consumed = j + 1
+            if i >= consumed:
+                joined.append((left, start, end))
+        stream = joined
 
         # Skip only wholly absent lines. A partial phrase or missing
         # occurrence of a repeated line must still fail the placement test.

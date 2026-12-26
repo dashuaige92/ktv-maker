@@ -171,3 +171,30 @@ class ComplementaryTiming(unittest.TestCase):
         self.assertIsNone(align(mix, stem[:-1]))
         self.assertIsNone(align(mix, stem + [(4.5, 4.8, "Willow")]))
         self.assertIsNone(align(mix, [(a+2, b+2, w) for a, b, w in stem]))
+
+    def test_three_fragments_with_insertion_and_complementary_omissions(self):
+        lines = ["Amber", "Cedar river", "Amber", "Willow", "Maple"]
+        tokens = ["cedarriverbank", "Amber", "hey", "Cedar", "oh", "river",
+                  "hey", "Amber", "Maple"]
+        mix = [(i*.5, i*.5+.4, word) for i, word in enumerate(tokens[:-1])]
+        stem = mix + [(4, 4.1, "Wi"), (4.1, 4.2, "ll"), (4.2, 4.4, "ow")]
+        mix.append((4.5, 4.9, tokens[-1]))
+
+        def align(first, second):
+            attempts = []
+            with patch("lyric_timing.transcript", side_effect=[first, second]):
+                self.assertIsNone(transcribe_lines(lines, "mix", 10, None, None, attempts=attempts))
+                return transcribe_lines(lines, "stem", 10, None, None, attempts=attempts)
+
+        for tracks in ((mix, stem), (stem, mix)):
+            result = align(*tracks)
+            self.assertIn("[00:04.000]Willow", result)
+            self.assertIn("[00:04.500]Maple", result)
+        self.assertIsNone(align(mix, stem[:-1]))
+        self.assertIsNone(align(mix, stem[:-1] + [(4.3, 4.4, "ow")]))
+        self.assertIsNone(align(mix, stem + [(5, 5.4, "Willow")]))
+
+    def test_ambiguous_fragment_lengths(self):
+        from lyric_timing import token_anchors
+        words = [(0, 1, "sun"), (1, 2, "lit"), (2, 3, "sky")]
+        self.assertIsNone(token_anchors(["sunlit", "sunlitsky"], words, 5, partial=True))
