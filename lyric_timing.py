@@ -268,7 +268,7 @@ def exact_line_timing(lines, words, duration, stem=None):
     return None
 
 
-def token_anchors(lines, words, duration):
+def token_anchors(lines, words, duration, *, partial=False):
     """Allow short insertions only when every published word has one placement."""
     def tokens(text):
         text = unicodedata.normalize("NFKC", RUBY.sub(r"\1", text)).casefold()
@@ -277,7 +277,6 @@ def token_anchors(lines, words, duration):
     groups = [list(filter(None, tokens(line))) for line in lines]
     if not groups or any(sum(map(len, group)) < 3 for group in groups):
         return None
-    expected = [token for group in groups for token in group]
     stream = []
     for start, end, word in words:
         parts = list(filter(None, tokens(word)))
@@ -286,6 +285,13 @@ def token_anchors(lines, words, duration):
         if parts:
             stream.append((parts[0], start, end))
 
+    if partial:
+        # Skip only wholly absent lines. A partial phrase or missing
+        # occurrence of a repeated line must still fail the placement test.
+        heard = {word for word, _, _ in stream}
+        total = sum(len(token) for group in groups for token in group)
+        groups = [group if heard.intersection(group) else [] for group in groups]
+    expected = [token for group in groups for token in group]
     positions = []
     cursor = 0
     for token in expected:
@@ -307,6 +313,9 @@ def token_anchors(lines, words, duration):
     offset = 0
     previous = 0
     for group in groups:
+        if not group:
+            rows.append(None)
+            continue
         indices = positions[offset:offset + len(group)]
         offset += len(group)
         if indices[-1] - indices[0] + 1 > len(group) + 1:
@@ -319,6 +328,8 @@ def token_anchors(lines, words, duration):
                 return None
             previous = end
         rows.append((stream[indices[0]][1], previous + 0.4, 1.0, 0))
+    if partial:
+        return rows, sum(map(len, expected)) / total
     return rows
 
 
@@ -346,6 +357,11 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
                         rows, coverage = partial
                         result = merge_matches(lines, primary or secondary, rows,
                                                1.0, coverage, duration)
+                if result is None:
+                    mix = token_anchors(lines, attempts[0], duration, partial=True)
+                    stem = token_anchors(lines, words, duration, partial=True)
+                    if mix and stem:
+                        result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
         else:
             attempts.append(words)
     if result is None and japanese and nextfire:

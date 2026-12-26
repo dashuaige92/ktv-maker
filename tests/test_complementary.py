@@ -107,3 +107,25 @@ class ComplementaryTiming(unittest.TestCase):
             self.assertIn("[00:04.000]Willow", result)
         self.assertIsNone(align(complete, [(a+2, b+2, w) for a, b, w in partial]))
         self.assertIsNone(align(complete, partial[:-1]))
+
+    def test_insertions_with_different_missing_lines(self):
+        lines = ["Amber", "Cedar river", "Amber", "Willow", "Maple"]
+        tokens = ["cedarriverbank", "Amber", "hey", "Cedar", "oh", "river",
+                  "hey", "Amber", "Willow", "Maple"]
+
+        def track(skip, shift=0):
+            return [(i*.5+shift, i*.5+.4+shift, word)
+                    for i, word in enumerate(tokens) if word != skip]
+
+        def align(second):
+            attempts = []
+            with patch("lyric_timing.transcript", side_effect=[track("Willow"), second]):
+                self.assertIsNone(transcribe_lines(lines, "mix", 10, None, None, attempts=attempts))
+                return transcribe_lines(lines, "stem", 10, None, None, attempts=attempts)
+
+        result = align(track("Maple"))
+        self.assertIn("[00:01.500]Cedar river", result)
+        self.assertIn("[00:04.000]Willow", result)
+        self.assertIn("[00:04.500]Maple", result)
+        self.assertIsNone(align(track("Willow")))
+        self.assertIsNone(align(track("Maple", 2)))
