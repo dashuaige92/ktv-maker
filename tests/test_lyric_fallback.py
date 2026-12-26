@@ -41,6 +41,29 @@ class LyricFallbackTests(unittest.TestCase):
         return batch.timed_lyrics("fixture", self.audio, 90, SimpleNamespace(nextfire=None),
                                   self.override, self.job)
 
+    def test_instrumental_version_needs_vocal_source_on_repeat(self):
+        self.override.clear()
+        metadata = dict(title="Lake", artist="Cloud", video_title="Lake (Instrumental)")
+        self.mock("lookup_song", (metadata, None))
+        cached = self.job / "source.lrc"
+        cached.write_text(self.timed, encoding="utf-8")
+        for _ in range(2):
+            with self.assertRaises(batch.LyricsNeeded) as caught:
+                self.lookup()
+            self.assertIn("recording with vocals", caught.exception.public_reason)
+        self.assertEqual(cached.read_text(encoding="utf-8"), self.timed)
+        self.model.assert_not_called()
+        self.full_vocals.assert_not_called()
+        self.subtitles.assert_not_called()
+
+    def test_instrumental_in_song_name_allows_verified_timing(self):
+        self.override.clear()
+        self.mock("lookup_song", (dict(title="Instrumental Weather", artist="Cloud",
+                                       candidates=self.entries), None))
+        self.transcribe.return_value = self.timed
+        self.assertEqual(self.lookup()[0], "Instrumental Weather")
+        self.transcribe.assert_called_once()
+
     def test_cover_reference_is_aligned_to_submitted_audio_and_credited(self):
         title = '【Singer】”青い舟 / Blue Boat" 歌いました'
         self.override.clear()

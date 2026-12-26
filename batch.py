@@ -34,6 +34,9 @@ YOUTUBE = "https://www.youtube.com/watch?v="
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 MAX_TRACK_SECONDS = 600
 TRACK_TOO_LONG = "Source exceeds the 10-minute limit"
+INSTRUMENTAL_VERSION = re.compile(
+    r"(?:\(\s*instrumental\s*\)|\[\s*instrumental\s*\]|（\s*instrumental\s*）"
+    r"|\s+[-–—]\s+instrumental)\s*$", re.IGNORECASE)
 
 
 class NeedsAttention(ValueError):
@@ -332,6 +335,11 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
         metadata.update({key: override[key] for key in ("title", "artist") if key in override})
     title, artist = metadata["title"], metadata["artist"]
     print(f"KTV_TITLE {video_id} " + " ".join(title.split())[:180], flush=True)
+    automatic = not any(key in override for key in ("lyrics", "title", "artist", "candidate", "utaten_url"))
+    if automatic and INSTRUMENTAL_VERSION.search(metadata.get("video_title") or title):
+        error = LyricsNeeded("Instrumental version marked in source title. Supply a vocal recording.")
+        error.public_reason = "this source is labeled instrumental and we need a recording with vocals"
+        raise error
     backing = None
     model = whisper_model(args)
 
@@ -357,7 +365,6 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
 
     provided = override.get("lyrics")
     video_aliases = []
-    automatic = not any(key in override for key in ("lyrics", "title", "artist", "candidate", "utaten_url"))
     cover = False
     if automatic:
         titles, cover = video_lyric_titles(metadata.get("video_title", title), artist,
