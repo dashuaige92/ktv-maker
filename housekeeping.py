@@ -64,13 +64,18 @@ def local(path, root):
 
 
 def alignment_index(root):
-    links, copies = defaultdict(list), defaultdict(list)
-    for path in (root / "alignment").glob("*/audio.flac"):
+    links, copies = defaultdict(dict), defaultdict(dict)
+    base = root / "alignment"
+    for path in base.rglob("audio.flac"):
+        parts = path.relative_to(base).parts
+        if len(parts) < 2 or any(part.startswith("hybrid-") for part in parts[:-1]):
+            continue
+        directory = base / parts[0]
         if local(path, root) and path.is_file():
             info = path.stat()
-            links[info.st_dev, info.st_ino].append(path.parent)
+            links[info.st_dev, info.st_ino][directory] = path
             if info.st_nlink == 1:  # Alignment fell back to copying.
-                copies[file_digest(path)].append(path.parent)
+                copies[file_digest(path)][directory] = path
     return links, copies
 
 
@@ -85,14 +90,14 @@ def audio_files(root, digest, index):
             info = path.stat()
             directories = links[info.st_dev, info.st_ino]
             if copies:
-                directories = directories + copies.get(file_digest(path), [])
-            for directory in directories:
+                directories = directories | copies.get(file_digest(path), {})
+            for directory, anchor in directories.items():
                 # Remove derived mixes and nested aliases before the link
                 # identifying this alignment, then the original stem last.
                 for alias in directory.rglob("*.flac"):
-                    if alias.name in ("mix.flac", "audio.flac", "vocals.flac") and alias != directory / "audio.flac":
+                    if alias.name in ("mix.flac", "audio.flac", "vocals.flac") and alias != anchor:
                         yield alias
-                yield directory / "audio.flac"
+                yield anchor
             yield path
 
 

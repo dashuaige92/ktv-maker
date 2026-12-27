@@ -67,9 +67,12 @@ class Retention(unittest.TestCase):
         stem = self.root / "stems" / (h.file_digest(source).hex() + "-lead-back-auto-flac") / "lead-vocal.flac"
         stem.parent.mkdir(parents=True)
         stem.write_bytes(b"lead")
-        alias = self.root / "alignment/a/audio.flac"
+        alias = self.root / "alignment/a/zh/audio.flac"
         alias.parent.mkdir(parents=True)
         alias.hardlink_to(stem)
+        sibling = alias.parents[1] / "ja-en/audio.flac"
+        sibling.parent.mkdir()
+        sibling.hardlink_to(stem)
         mix = alias.parent / "hybrid-test/mix.flac"
         mix.parent.mkdir()
         mix.write_bytes(b"mix")
@@ -84,6 +87,7 @@ class Retention(unittest.TestCase):
         mix.unlink()
         self.assertEqual(self.cleanup(), 20)
         self.assertFalse(any(p.exists() for p in (source, stem, alias, self.video)))
+        self.assertFalse(list((self.root / "alignment").rglob("*.flac")))
         self.assertEqual(self.cleanup(), 0)
 
     def test_shared_with_failed_request(self):
