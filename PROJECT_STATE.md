@@ -2,6 +2,10 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Media cleanup and automatic queue (#77)
+
+The Oracle worker prunes confirmed media after one hour and pauses new automatic preparation at 60% total filesystem usage. Check actual prepared records separately from disk headroom. The PC stem tray in ktv-full-vocal uses cleanup-v1 over its existing restricted SSH connection for interrupted transfers. Keep that checkout available. See README for retention and dry runs.
+
 ## PC inference (#76)
 
 Both Oracle preparers enable KTV_INFERENCE_REMOTE. The Windows login shortcut KTV Inference starts gpu_inference.py from ktv-verify alongside the separate stem tray. Keep this checkout available. Inspect work/inference-client.log there for actual CUDA timings. Oracle retains UtaTen, evidence selection, alignment decisions and uploads. Offline or invalid replies fall back to CPU. See README for setup.

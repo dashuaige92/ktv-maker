@@ -159,9 +159,6 @@ def page(db, request, videos, token="", error=None):
                   f"I’ll post progress here every {PROGRESS} songs and when finished.")
 
 
-BUFFER_SIZE = 4
-
-
 def buffered(db):
     return db.execute("""SELECT count(DISTINCT t.video) FROM tracks t
         JOIN requests r ON r.id=t.request JOIN settings s ON s.key='prepared:'||t.video
@@ -207,13 +204,6 @@ def claim(db, now, preparing=False, *, owner="processing_track", parallel=False,
     with db:
         db.execute("BEGIN IMMEDIATE")
         item = next_track(db, now, preparing, parallel=parallel)
-        if item and parallel and preparing and item["bulk"]:
-            active = db.execute("""SELECT count(*) FROM settings s JOIN tracks t
-                ON t.id=CAST(s.value AS INTEGER)
-                WHERE s.key IN ('processing_track','secondary_track')
-                AND NOT EXISTS (SELECT 1 FROM settings WHERE key='prepared:'||t.video)""").fetchone()[0]
-            if buffered(db) + active >= BUFFER_SIZE:
-                return None
         if item and publishing and not get(db, "prepared:" + item["video"]):
             return None
         if item:

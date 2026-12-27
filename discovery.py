@@ -13,6 +13,7 @@ import unicodedata
 
 from filelock import FileLock
 from lookup import youtube_id
+import housekeeping
 
 ROOT = Path("work")
 TARGET = dict(anime_new=225, anime_classic=300, pop_new=150, pop_classic=75,
@@ -175,9 +176,7 @@ def admit(root, db, channel, plan, *, parallel=False):
         if db.execute("""SELECT 1 FROM requests WHERE phase IN ('collect','ready')
                        AND author!='system:auto' LIMIT 1""").fetchone():
             return False
-        active = db.execute("""SELECT count(*) FROM requests
-                             WHERE phase='ready' AND author='system:auto'""").fetchone()[0]
-        if active >= backlog.BUFFER_SIZE or backlog.next_track(
+        if not housekeeping.buffer_open(root) or backlog.next_track(
                 db, int(time.time()), preparing=parallel or not plan["background"], parallel=parallel):
             return False
         seen = {row[0] for row in db.execute("SELECT DISTINCT video FROM tracks")}

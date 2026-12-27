@@ -107,10 +107,10 @@ def client(command):
             if header:
                 model, video = header.decode().split()
                 names = split.GPU_STEMS.get(model)
-                if not names:
+                if not names or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video):
                     raise ValueError("Model version mismatch")
                 logging.info("Starting %s", video)
-                with TemporaryDirectory(dir=WORK) as tmp:
+                with TemporaryDirectory(dir=WORK, prefix=f"gpu-{video}-") as tmp:
                     folder = Path(tmp)
                     source = folder / "source.m4a"
                     receive(proc.stdout, source)
@@ -128,6 +128,27 @@ def client(command):
                 proc.kill()
 
 
+def clean_interrupted(command):
+    # Only the sole tray client can own these temporary directories. A hard
+    # shutdown can bypass TemporaryDirectory.__exit__ after a valid transfer.
+    for folder in WORK.glob("gpu-*-*"):
+        match = re.fullmatch(r"gpu-([A-Za-z0-9_-]{11})-[a-z0-9_]{8}", folder.name)
+        source = folder / "source.m4a"
+        if not match or not source.is_file() or source.resolve() != source:
+            continue
+        digest = file_digest(source).hex()
+        query = f"cleanup-v1 {match[1]} {digest}"
+        response = subprocess.run([*command[:-1], query], capture_output=True, timeout=30,
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if response.returncode or response.stdout.strip() != b"release":
+            continue
+        for path in folder.rglob("*.flac"):
+            if path.resolve() == path:
+                path.unlink()
+        source.unlink()
+        logging.info("Cleaned interrupted transfer for %s", match[1])
+
+
 def listen(host, stop=None):
     stop = stop or threading.Event()
     failed = False
@@ -137,7 +158,14 @@ def listen(host, stop=None):
                "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=3", "-o", "ConnectTimeout=15",
                "-i", ssh / "ktv-gpu", host, "serve"]
     with FileLock(str(WORK / "gpu-client.lock"), timeout=0):
+        check_at = 0
         while not stop.is_set():
+            if time.monotonic() >= check_at:
+                check_at = time.monotonic() + 600
+                try:
+                    clean_interrupted(command)
+                except (OSError, subprocess.SubprocessError):
+                    logging.exception("Deferred GPU cleanup")
             try:
                 received = client(command)
                 if failed:
@@ -158,6 +186,13 @@ if __name__ == "__main__":
             relay()
             raise SystemExit
         channel = json.loads((WORK / "playlist-worker.json").read_text())["channel"]
+        original = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+        if original.startswith("cleanup-v1"):
+            import housekeeping
+            query = re.fullmatch(r"cleanup-v1 ([A-Za-z0-9_-]{11}) ([0-9a-f]{64})", original)
+            if query and housekeeping.gpu_release(WORK, channel, *query.groups()):
+                print("release")
+            raise SystemExit
         db_path = WORK / "playlist-jobs" / f"backlog-{channel}.sqlite3"
         connection = sqlite3.connect(db_path.as_uri() + "?mode=rw", uri=True, timeout=15)
         for _ in range(30):

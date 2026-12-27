@@ -15,6 +15,10 @@ def song(n, category="anime_new"):
 
 class DiscoveryTest(unittest.TestCase):
     def setUp(self):
+        usage = patch("housekeeping.shutil.disk_usage")
+        self.disk = usage.start().return_value
+        self.disk.total, self.disk.used = 100, 59
+        self.addCleanup(usage.stop)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
@@ -61,17 +65,21 @@ class DiscoveryTest(unittest.TestCase):
         db = b.open_db(self.root, "ch")
         self.addCleanup(db.close)
         (self.root/"automatic.enabled").touch()
-        d.receive(self.root, dict(version=1, revision=1, songs=[song(i) for i in range(b.BUFFER_SIZE+1)]))
+        d.receive(self.root, dict(version=1, revision=1, songs=[song(i) for i in range(7)]))
         plan = dict(background=False, prepare=True)
-        for i in range(b.BUFFER_SIZE):
+        for i in range(6):
             self.assertTrue(d.admit(self.root, db, "ch", plan))
             item = b.claim(db, 100, preparing=True)
             self.assertEqual(item["video"], f"{i:011}")
             with db:
                 b.put(db, "prepared:"+item["video"], "{}")
+        self.disk.used = 60
         self.assertFalse(d.admit(self.root, db, "ch", plan))
         self.assertIsNone(b.next_track(db, 100, preparing=True))
         self.assertEqual(b.next_track(db, 100)["video"], "00000000000")
+
+        self.disk.used = 59
+        self.assertTrue(d.admit(self.root, db, "ch", plan))
 
     def test_full_pool_and_budget(self):
         rows = []

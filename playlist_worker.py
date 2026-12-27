@@ -461,8 +461,9 @@ def process_backlog(session, config, options, db, meter, verified=False, mode="b
             if publishing and not plan["background" if item["bulk"] else "single"]:
                 break
             if not cached and (not plan["prepare" if item["bulk"] else "single"]
-                               or (item["bulk"] and (preparing or not plan["background"])
-                                   and b.buffered(db) >= b.BUFFER_SIZE)):
+                               or (item["author"] == "system:auto" and not publishing
+                                   and not b.get(db, "prepared:" + video)
+                                   and not housekeeping.buffer_open(batch.JOBS.parent))):
                 LOG.info("Upload deferred: %s", plan["reason"])
                 break
             if item["bulk"] and not cached:

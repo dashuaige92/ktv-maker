@@ -298,7 +298,7 @@ Use a persistent Linux VM with Python, FFmpeg with libass, and disk for models, 
 
 Transfer the configuration, song overrides, OAuth and optional LALAL.AI credentials, upload receipts, and playlist job state privately. Keep credentials readable only by the worker account. Preserve the Windows worker until the Linux runtime is ready, then stop the Windows task before copying the final state and starting the Linux worker. Run one cycle with `.venv/bin/python -X utf8 -u playlist_worker.py --config work/playlist-worker.json`.
 
-Two Oracle preparation processes each handle one song per turn, with up to four bulk songs buffered. The PC can separate a recording while Oracle checks lyrics. A dedicated Oracle publisher checks for a verified render every 15 seconds after its previous turn, rechecking priority, pacing and quotas. Separate service locks and transactional track claims protect retries. Keep both preparation timers and the publisher enabled.
+Two Oracle preparation processes each handle one song per turn, with automatic preparation paused at 60% usage of the filesystem holding work/. This includes failed and deferred jobs, system files and models. In-flight tasks can cross the threshold. Viewer requests and publishing continue under the existing safety and quota rules. The PC can separate a recording while Oracle checks lyrics. A dedicated Oracle publisher checks for a verified render every 15 seconds after its previous turn, rechecking priority, pacing and quotas. Separate service locks and transactional track claims protect retries. Keep both preparation timers and the publisher enabled.
 
 Install the provided user units and enable lingering for the worker account to run without SSH sessions.
 
@@ -358,11 +358,18 @@ Restore private state and models as described above before enabling the timer.
 
 ## Storage housekeeping
 
-Each worker run prunes confirmed karaoke MP4 and OCR source copies after seven days,
-or one day below 8 GiB free. Only files matching the processed receipt and saved
-hashes qualify. Keep paid stems, source audio, lyrics, models, upload receipts,
-drafts and failure history. Historical uploads without confirmation markers stay
-untouched. Below 4 GiB free the worker pauses new Queue jobs before paid work.
+The primary worker releases karaoke renders, OCR sources, original M4A audio,
+all matching stems (including paid splits) and their alignment audio one hour
+after confirmed YouTube processing. It checks the current receipt, skips pending
+jobs and replacements, and retains shared stems until the last source is eligible.
+Older confirmations use the original file's timestamp and content hash. Keep
+receipts, lyrics, models, failure history and split metadata. Below 4 GiB free,
+new work pauses. Reacquire audio for debugging.
+
+The PC stem tray uses temporary files for each exchange. Every ten minutes it
+checks interrupted transfers through the pinned SSH connection. Oracle must
+match the video ID and source hash to an eligible confirmation before release.
+Whisper and NextFire process samples in memory. No Windows scheduler is needed.
 Run `python housekeeping.py` for a dry run or add `--apply` for the same cleanup.
 
 ## Health monitoring

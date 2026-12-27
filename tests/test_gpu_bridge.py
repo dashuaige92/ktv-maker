@@ -102,3 +102,21 @@ class BridgeTests(unittest.TestCase):
         with patch.dict(sys.modules, {"torch": torch, "audio_separator.separator": SimpleNamespace(Separator=object)}):
             with self.assertRaisesRegex(ValueError, "CUDA"):
                 mel_band.separate(self.root)
+
+    def test_interrupted_client_requires_release(self):
+        folder = self.root / "gpu-aaaaaaaaaaa-12345678"
+        folder.mkdir()
+        source = folder / "source.m4a"
+        source.write_bytes(b"source")
+        stem = folder / "lead-vocal.flac"
+        stem.write_bytes(b"lead")
+        with patch.object(gpu, "WORK", self.root), patch.object(subprocess, "run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = b""
+            gpu.clean_interrupted(["ssh", "serve"])
+            self.assertTrue(source.is_file() and stem.is_file())
+            run.return_value.stdout = b"release"
+            gpu.clean_interrupted(["ssh", "serve"])
+            gpu.clean_interrupted(["ssh", "serve"])
+            self.assertFalse(source.exists() or stem.exists())
+            self.assertEqual(run.call_count, 2)
