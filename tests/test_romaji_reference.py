@@ -29,6 +29,18 @@ class RomanizedReferenceTests(unittest.TestCase):
         self.assertEqual(parse_qs(urlsplit(google).query)["q"], ["utaten Blue Boat Cloud"])
         self.assertEqual(pages, [wrong, right])
 
+    def test_utaten_artist_results_require_both_credits_before_opening_page(self):
+        listing = ''.join(
+            f'<tr><td><a href="/lyric/ja{number}/">{title}</a></td>'
+            f'<td><a href="/artist/12/">{artist}</a></td></tr>'
+            for number, title, artist in ((1, "Blue Boat", "Mist"), (2, "Blue Boat Live", "Cloud"),
+                                          (3, "Blue Boat", "Cloud")))
+        with patch.object(utaten, "fetch", side_effect=[listing, page("Blue Boat")]) as fetch:
+            result, = utaten.vocal_lyric_pages("Blue Boat", "Cloud", catalog_first=True)
+        self.assertIsInstance(result[0], utaten.ConfirmedLyrics)
+        self.assertEqual(result[2], "https://utaten.com/lyric/ja3/")
+        self.assertEqual(parse_qs(urlsplit(fetch.call_args_list[0].args[0]).query), {"artist_name": ["Cloud"]})
+
     def test_google_error_uses_yahoo_without_logging_the_key(self):
         url = "https://utaten.com/lyric/ja1/"
         with patch.dict("os.environ", KTV_SERPAPI_KEY="test-secret"), patch.object(

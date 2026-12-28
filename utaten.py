@@ -182,6 +182,27 @@ def validated_url(url):
     return BASE + parts.path
 
 
+def catalog_lyric_pages(title, artist):
+    if title and artist:
+        try:
+            listing = fetch(BASE + "/lyric/search?" + urlencode({"artist_name": artist}))
+        except (OSError, ValueError):
+            listing = ""
+        # Match both credits in the same result row before opening lyric pages.
+        pages = {}
+        for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", listing, re.S):
+            song = re.search(r'<a\b[^>]*href="(/lyric/[a-z]{2}\d+/?)"[^>]*>(.*?)</a>', row, re.S)
+            singer = re.search(r'<a\b[^>]*href="/artist/\d+/?"[^>]*>(.*?)</a>', row, re.S)
+            if (song and singer and same_title(unescape(TAG.sub("", song[2])).strip(), title)
+                    and normalized(unescape(TAG.sub("", singer[1]))) == normalized(artist)):
+                pages.setdefault(song[1].rstrip("/"), BASE + song[1])
+                if len(pages) == 5:
+                    break
+        if pages:
+            return list(pages.values())
+    return []
+
+
 def search_lyric_pages(title, artist):
     key = os.environ.get("KTV_SERPAPI_KEY")
     if key:
@@ -296,8 +317,18 @@ class ConfirmedLyrics(list):
         self.title = title
 
 
-def vocal_lyric_pages(title, artist, url="", *, allow_romaji=False):
+def vocal_lyric_pages(title, artist, url="", *, allow_romaji=False, catalog_first=False):
     """Yield search results for independent verification against the vocals."""
+    if catalog_first and not url:
+        for candidate in catalog_lyric_pages(title, artist):
+            try:
+                for lines, credited, page in iter_lyric_pages(
+                        title, artist, candidate, allow_romaji=False, verify_vocals=True):
+                    if lines.title and same_title(lines.title, title) and normalized(credited) == normalized(artist):
+                        yield lines, credited, page
+                        return
+            except (OSError, UnicodeError):
+                continue
     yield from iter_lyric_pages(title, artist, url, allow_romaji=allow_romaji, verify_vocals=True)
 
 

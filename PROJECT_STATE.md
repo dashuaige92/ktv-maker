@@ -4,6 +4,8 @@ Use one fresh conversation per milestone. Read only the relevant README sections
 
 ## Decorated video titles (#78)
 
+Check UtaTen's artist results for a row with the exact song and artist before calling external search. This lets the worker resolve an available lyric page when the search provider is rate-limited. Verify the lyric page and recording separately.
+
 When automatic lookup falls back to the video title, try song and artist pairs suggested by quotation, bracket wrappers and field separators. Promote the catalog spelling and credit to the opening card and `Song - Artist | Karaoke` upload title after an exact UtaTen match and successful recording alignment. For other accepted references, a known artist can disambiguate a pair without a UtaTen page. Manual credits and cover attribution keep their existing paths. An isolated retry of `jazrJ1fpryk` found UtaTen page `sz26033103` and aligned 39 cues with the full-vocal stem.
 
 ## Media cleanup and automatic queue (#77)

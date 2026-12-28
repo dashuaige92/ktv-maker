@@ -327,7 +327,7 @@ def video_lyric_references(title, artist, aliases, cover, *, published):
 
 def confirmed_video_references(title, artist):
     for song, singer in video_credit_candidates(title, artist):
-        for lines, credit, url in vocal_lyric_pages(song, singer):
+        for lines, credit, url in vocal_lyric_pages(song, singer, catalog_first=True):
             if isinstance(lines, ConfirmedLyrics) and credit:
                 yield "UtaTen", lines, credit, url, False, (lines.title or song, artist or credit)
 
