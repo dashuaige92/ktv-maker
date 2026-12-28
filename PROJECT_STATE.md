@@ -81,6 +81,11 @@ Only a future queue retry deadline marks a pending song Deferred. A GPU request 
 
 The default is Mel-Band via the Windows GPU client (#58, #59). Oracle CPU inference was rejected and the benchmark runtime removed. Mel-Band Karaoke requires CUDA on the PC (work/listen). Oracle downloads and queues missing stems via gpu:VIDEO settings. See README for the restricted SSH client and explicit LALAL override. No Windows playlist scheduler. Isolated SSH test took 79 seconds including both transfers for 239 seconds of music. Test directory removed. The KTV GPU shortcut in the user Startup folder runs .venv/Scripts/pythonw.exe gpu_tray.py at sign-in. Check work/gpu-client.log and the forced command for the dedicated ktv-gpu SSH key when troubleshooting.
 
+## Dashboard upload queue (#79)
+
+Queued songs with a saved preparation record display Waiting for upload in green.
+The publisher validates the saved render before uploading.
+
 ## Start here
 
 - Check `git status -sb` and the current issue. On the maintainer PC from the repo root, run `./work/oracle.ps1` in PowerShell 7 for a read-only summary. This local helper is deliberately ignored. Elsewhere use `./deploy/status.ps1 -Server user@host` with the appropriate identity and pinned host file.

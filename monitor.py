@@ -233,6 +233,8 @@ def snapshot():
         usage = meter.breakdown()
         plan = schedule(db, meter, config)
         gpu = {key[4:] for key, in db.execute("SELECT key FROM settings WHERE key LIKE 'gpu:%'")}
+        prepared = {key[9:] for key, in db.execute(
+            "SELECT key FROM settings WHERE key LIKE 'prepared:%' AND value != ''")}
         waits = {key[5:]: int(value) for key, value in db.execute(
             "SELECT key,value FROM settings WHERE key LIKE 'wait:%'")}
         collecting = db.execute("SELECT count(*) FROM requests WHERE phase='collect'").fetchone()[0]
@@ -307,6 +309,7 @@ def snapshot():
                         status=status, retry=bool(row["retry"]), automatic_retry=bool(row["repair_parent"]),
                         reason=row["reason"], past=[], failures=[failure] if row["result"] == "failed" else [],
                         comments=links, gpu_pending=v in gpu and status == "Queued",
+                        upload_ready=status == "Queued" and v not in gpu and v in prepared,
                         retry_at=waits.get(v) if status in ("Deferred", "YouTube") else None,
                         url=url, flagged=bool(row["flagged"]),
                         runs=runs, fix=fixes.get(v), listed=v in failed, attempt=row["id"])

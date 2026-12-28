@@ -48,7 +48,7 @@ class MonitorTests(unittest.TestCase):
                 backlog.submit(db, "top.reply", "top", "author", video)
                 backlog.page(db, db.execute("SELECT * FROM requests").fetchone(), [video])
 
-                def check(status, gpu=False, deadline=None):
+                def check(status, gpu=False, deadline=None, upload_ready=False):
                     db.commit()
                     snapshot = monitor.snapshot()
                     self.assertEqual(snapshot["schedule"]["target"], 80)
@@ -57,6 +57,7 @@ class MonitorTests(unittest.TestCase):
                     song = snapshot["songs"][0]
                     self.assertEqual((song["status"], song["gpu_pending"], song["retry_at"]),
                                      (status, gpu, deadline))
+                    self.assertEqual(song["upload_ready"], upload_ready)
                     self.assertEqual(song["runs"][-1]["outcome"], "Deferred")
 
                 backlog.put(db, "wait:" + video, "4102444800")
@@ -68,6 +69,10 @@ class MonitorTests(unittest.TestCase):
                 check("Queued", gpu=True)
                 db.execute("DELETE FROM settings WHERE key=?", ("gpu:" + video,))
                 check("Queued")
+                backlog.put(db, "prepared:" + video, '{"video":"render.mp4"}')
+                check("Queued", upload_ready=True)
+                check("Queued", upload_ready=True)
+                db.execute("DELETE FROM settings WHERE key=?", ("prepared:" + video,))
                 check("Queued")
 
     def test_each_failed_automatic_retry_reaches_supervisor_once(self):
