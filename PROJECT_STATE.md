@@ -2,6 +2,10 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Decorated video titles (#78)
+
+When automatic lookup falls back to the video title, try song and artist pairs suggested by quotation, bracket wrappers and field separators. Promote the catalog spelling and credit to the opening card and `Song - Artist | Karaoke` upload title after an exact UtaTen match and successful recording alignment. For other accepted references, a known artist can disambiguate a pair without a UtaTen page. Manual credits and cover attribution keep their existing paths. An isolated retry of `jazrJ1fpryk` found UtaTen page `sz26033103` and aligned 39 cues with the full-vocal stem.
+
 ## Media cleanup and automatic queue (#77)
 
 The Oracle worker prunes confirmed media after one hour and pauses new automatic preparation at 60% total filesystem usage. Check actual prepared records separately from disk headroom. The PC stem tray in ktv-full-vocal uses cleanup-v1 over its existing restricted SSH connection for interrupted transfers. Keep that checkout available. See README for retention and dry runs.

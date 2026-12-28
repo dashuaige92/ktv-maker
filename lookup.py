@@ -54,11 +54,16 @@ def display_credits(title, artist, channel=""):
         if not artist and channel and credit_key(channel) in (credit_key(left), credit_key(right)):
             artist = channel
         if artist and credit_key(left) == credit_key(artist):
-            name = right
+            return right, artist
         elif artist and not quoted and credit_key(right) == credit_key(artist):
-            name = left
+            return left, artist
         elif not artist and quoted:
-            name, artist = right, left
+            return right, left
+    if artist:
+        names = {song for song, singer in video_credit_candidates(name)
+                 if credit_key(singer) == credit_key(artist)}
+        if len(names) == 1:
+            return names.pop(), artist
     return name or title, artist
 
 
@@ -93,6 +98,35 @@ def video_lyric_titles(title, artist, channel):
         if re.search(r"[ぁ-ヿ㐀-鿿]", pair[1]):
             variants.insert(0, pair[1])
     return variants, cover
+
+
+def video_credit_candidates(title, artist=None):
+    """Propose song and artist pairs from punctuation, pending catalog verification."""
+    name = unicodedata.normalize("NFKC", title).strip()
+    prefix = re.compile(r"^(?:\[[^\[\]]+\]|\([^()]+\)|【[^【】]+】)\s*")
+    while match := prefix.match(name):
+        name = name[match.end():]
+    # Keep punctuation inside a quoted title, including field separators.
+    quotes = r'"[^"]+"|“[^”]+”|‘[^’]+’|「[^」]+」|『[^』]+』'
+    separators = r"\s+[/:–—-]\s+|\s*\|\s*"
+    quoted = re.search(quotes, name)
+    proposals = []
+    if quoted:
+        song = quoted[0][1:-1].strip()
+        before = name[:quoted.start()].strip(" /|:–—-")
+        after = name[quoted.end():].strip(" /|:–—-")
+        proposals.extend((song, field) for field in (
+            artist,
+            re.split(separators, after, maxsplit=3)[0],
+            re.split(separators, before)[-1],
+        ))
+    else:
+        fields = re.split(separators, name, maxsplit=3)
+        if len(fields) >= 2:
+            left, right = fields[:2]
+            proposals.extend(((left, right), (right, left)))
+    return list(dict.fromkeys((song, singer) for song, singer in proposals
+                             if song and singer and (not artist or credit_key(singer) == credit_key(artist))))
 
 
 def credit_key(value):

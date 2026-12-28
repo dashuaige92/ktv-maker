@@ -91,6 +91,48 @@ class LyricFallbackTests(unittest.TestCase):
         self.assertEqual(clean("Lake | Cover by Sky", ""), ("Lake", "Sky"))
         self.assertEqual(clean("A - B [4K]", "", "A"), ("B", "A"))
         self.assertEqual(clean("A - B [4K]", ""), ("A - B", ""))
+        self.assertEqual(clean("[captions] ‘Lake’ / Cloud / Label", "Cloud"),
+                         ("Lake", "Cloud"))
+
+    def test_structured_credits_require_a_confirmed_page_and_recording(self):
+        self.override.clear()
+        self.entries.clear()
+        page = "https://utaten.com/lyric/ja123/"
+        fixtures = (
+            ('[任意] (extras) 「lake / moon」 / Cloud / Label', "Lake / Moon"),
+            ('【字幕】Cloud『lake』', "Lake"),
+            ('(any wording) “lake” | Cloud | Channel', "Lake"),
+            ('[x] Cloud — Lake', "Lake"),
+            ('Lake ［Live］ | Cloud', "Lake [Live]"),
+        )
+        for raw, song in fixtures:
+            with self.subTest(raw=raw):
+                self.mock("lookup_song", (dict(title=raw, artist=None, fallback_title=True), None))
+
+                def search(title, artist, *_args, **_kwargs):
+                    if title.casefold() == song.casefold() and artist == "Cloud":
+                        yield self.plain, "Cloud", "unconfirmed"
+                        yield utaten.ConfirmedLyrics(self.plain, song), "Cloud", page
+
+                self.utaten.side_effect = search
+                self.transcribe.reset_mock()
+                self.transcribe.return_value = self.timed
+                self.assertEqual(self.lookup()[:2], (song, "Cloud"))
+                self.transcribe.assert_called_once_with(
+                    self.plain, self.audio, 90, "model", self.job, None, attempts=[])
+                self.transcribe.return_value = None
+                with self.assertRaisesRegex(batch.LyricsNeeded, "Confirmed UtaTen"):
+                    self.lookup()
+
+    def test_unconfirmed_structured_credits_do_not_replace_source(self):
+        raw = "[misc] Lake / Cloud / Label"
+        self.override.clear()
+        self.entries.clear()
+        self.mock("lookup_song", (dict(title=raw, artist=None, fallback_title=True), None))
+        self.utaten.return_value = [(self.plain, "Another Artist", "unconfirmed")]
+        self.transcribe.return_value = self.timed
+        self.assertEqual(self.lookup()[:2], (raw, "Another Artist"))
+        self.transcribe.assert_called_once()
 
     def test_presentation_tag_is_removed_but_song_version_is_kept(self):
         title = "Lake [Acoustic] [Original MV]"

@@ -20,7 +20,7 @@ import os
 import split
 from artwork import source_cover
 from ktv import INLINE, KANA, RUBY, audio_duration, file_digest, parse_lrc
-from lookup import display_credits, music_video_credits, credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args, video_lyric_titles
+from lookup import display_credits, music_video_credits, credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args, video_credit_candidates, video_lyric_titles
 from lyric_timing import plain_lines, transcribe_lines
 from subtitle_lyrics import caption_lrc
 from upload import DEFAULT_VISIBILITY, VISIBILITIES, save_json
@@ -325,6 +325,13 @@ def video_lyric_references(title, artist, aliases, cover, *, published):
                 yield "LRCLIB", plain_lines(plain), plain_entries[0].get("artistName"), "", cover
 
 
+def confirmed_video_references(title, artist):
+    for song, singer in video_credit_candidates(title, artist):
+        for lines, credit, url in vocal_lyric_pages(song, singer):
+            if isinstance(lines, ConfirmedLyrics) and credit:
+                yield "UtaTen", lines, credit, url, False, (lines.title or song, artist or credit)
+
+
 def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=None):
     if all(override.get(key) for key in ("title", "artist")):
         metadata = {key: override[key] for key in ("title", "artist")}
@@ -349,7 +356,7 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
             return name, singer if "artist" in override else performer, lyric, backing
         return title, singer, lyric, backing
 
-    def align_reference(reference, track, source, *, attempts=None):
+    def align_reference(reference, track, source, *, attempts=None, identity=None):
         label, text, credited, url, cover_reference = reference
         print(f"{video_id}: estimating {label} lyric timing on {source}.", flush=True)
         options = {} if attempts is None else {"attempts": attempts}
@@ -367,6 +374,8 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
             attribution["cover_lyric_credit"] = " ".join(credited.split())[:160]
             if url:
                 attribution["cover_lyric_url"] = url
+        if identity:
+            return *identity, lyric, backing
         return resolved(lyric, artist or ("" if cover_reference else credited or ""))
 
     provided = override.get("lyrics")
@@ -416,10 +425,14 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
             references = (published_references(title, artist, duration, url, candidates,
                                                reference_aliases, allow_romaji) if published else
                           candidate_references(candidates, lines, artist, provided))
-            regular = ((*ref, cover and published and not url) for ref in references)
-            fallback = video_lyric_references(title, artist, video_aliases, cover, published=published)
+            regular = ((*ref, cover and published and not url, None) for ref in references)
+            fallback = ((*ref, None) for ref in
+                        video_lyric_references(title, artist, video_aliases, cover, published=published))
+            structured = ()
+            if published and automatic and not cover and metadata.get("fallback_title"):
+                structured = confirmed_video_references(metadata.get("video_title", title), artist)
             attempted = []
-            for label, text, credit, page, is_cover in chain(regular, fallback):
+            for label, text, credit, page, is_cover, identity in chain(structured, regular, fallback):
                 if not published:
                     text = [RUBY.sub(r"\1", line) for line in text]
                 if not text:
@@ -435,7 +448,7 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
                     attempts = []
                     for track, source in ((audio, "original mix"), (None, "full-vocal stem")):
                         accepted = align_reference(reference, track or stem or full_vocal_track(audio),
-                                                   source, attempts=attempts)
+                                                   source, attempts=attempts, identity=identity)
                         if accepted is not None:
                             return accepted
                     error = LyricsNeeded("Confirmed UtaTen lyrics need timing review: " + page)
@@ -735,8 +748,9 @@ def process(video_id, args, override, job):
             override = dict(override, lyric_comment=video.with_name("comment.txt"))
         record["privacy"] = args.privacy
         record["sha256"] = file_digest(video).hex()
-        credit = f"{title} — {artist}" if artist else title
-        upload_title = f"{credit} | Karaoke"[:100]
+        credit = f"{title} - {artist}" if artist else title
+        suffix = " | Karaoke"
+        upload_title = credit[:100 - len(suffix)].rstrip() + suffix
         if previous:
             prior_digest = previous.get("sha256")
             if prior_digest is None:

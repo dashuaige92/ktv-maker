@@ -291,6 +291,10 @@ def lyric_lines(title, artist, url="", *, allow_romaji=False):
 class ConfirmedLyrics(list):
     """UtaTen text from a selected page or an exact song and artist match."""
 
+    def __init__(self, lines, title=None):
+        super().__init__(lines)
+        self.title = title
+
 
 def vocal_lyric_pages(title, artist, url="", *, allow_romaji=False):
     """Yield search results for independent verification against the vocals."""
@@ -376,7 +380,7 @@ def iter_lyric_pages(title, artist, url, *, allow_romaji, verify_vocals=False):
             if lines := vocal_page_lines(lyric[1]):
                 if url or (heading and artist and credited and same_title(heading, title)
                            and normalized(credited) == normalized(artist)):
-                    yield ConfirmedLyrics(lines), credited, candidate
+                    yield ConfirmedLyrics(lines, unescape(heading)), credited, candidate
                     return
                 unconfirmed.append((lines, credited, candidate))
             continue
