@@ -2,6 +2,12 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Dashboard song history (#81, #82)
+
+Show viewer requests in purple and automated songs in slate. Use original request history across retries, favor viewer interest for overlapping sources and leave untraceable songs unknown.
+
+Keep Processing first, followed by Deferred and Rejected, with Completed last. This display order is independent of worker priority and summary cards.
+
 ## Decorated video titles (#78)
 
 Check UtaTen's artist results for a row with the exact song and artist before calling external search. This lets the worker resolve an available lyric page when the search provider is rate-limited. Verify the lyric page and recording separately.

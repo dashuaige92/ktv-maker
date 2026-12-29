@@ -110,6 +110,7 @@ class MonitorTests(unittest.TestCase):
                                      ["https://www.youtube.com/watch?v=channelSong&lc=top.reply"])
                     attempt = data["songs"][0]["attempt"]
                     self.assertTrue(data["songs"][0]["automatic_retry"])
+                    self.assertEqual(data["songs"][0]["origin"], "viewer")
                     latest, *earlier = data["songs"][0]["failures"]
                     self.assertEqual(latest["attempt"], attempt)
                     self.assertIsInstance(latest["failed_at"], int)

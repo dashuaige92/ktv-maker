@@ -219,7 +219,7 @@ def snapshot():
     with closing(sqlite3.connect((JOBS / f"backlog-{channel}.sqlite3").resolve().as_uri()+"?mode=ro",
                                  uri=True)) as db:
         db.row_factory = sqlite3.Row
-        rows = list(db.execute("""SELECT t.*, r.retry, r.parent, r.comment, (
+        rows = list(db.execute("""SELECT t.*, r.author, r.retry, r.parent, r.comment, (
                                    SELECT parent.id FROM tracks parent
                                    WHERE parent.id=CAST(substr(r.comment, 8) AS INTEGER)
                                      AND r.comment='repair:' || parent.id AND parent.video=t.video
@@ -249,6 +249,13 @@ def snapshot():
         state = read(path)
         if state.get("video_id") and state.get("uploaded_at"):
             uploaded[state["video_id"]] = state["uploaded_at"]
+    # Retries belong to the original source. Surface any viewer interest first.
+    origins = {}
+    for row in rows:
+        if row["author"] == "system:auto":
+            origins.setdefault(row["video"], "auto")
+        elif row["parent"]:
+            origins[row["video"]] = "viewer"
     songs = {}
     comments = {}
     repairs = repair_history()
@@ -306,7 +313,7 @@ def snapshot():
         upload_time = uploaded.get((url or "").split("=")[-1]) if status == "Completed" else None
         songs[v] = dict(queued_at=queued, started_at=started, finished_at=finished, uploaded_at=upload_time,
                         id=v, title=receipt.get("title") or run.get("title") or titles.get(v) or v,
-                        status=status, retry=bool(row["retry"]), automatic_retry=bool(row["repair_parent"]),
+                        origin=origins.get(v), status=status, retry=bool(row["retry"]), automatic_retry=bool(row["repair_parent"]),
                         reason=row["reason"], past=[], failures=[failure] if row["result"] == "failed" else [],
                         comments=links, gpu_pending=v in gpu and status == "Queued",
                         upload_ready=status == "Queued" and v not in gpu and v in prepared,
