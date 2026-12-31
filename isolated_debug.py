@@ -16,23 +16,50 @@ with tempfile.TemporaryDirectory() as folder:
     if "--check" in sys.argv:
         print(json.dumps({"checked": len(original)}))
         sys.exit()
-    result = subprocess.run(["/usr/local/bin/codex", "exec", "--skip-git-repo-check", "--ephemeral",
-                             "--sandbox", "workspace-write", "--json", "-"], cwd=repo,
-                            input=prompt, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            timeout=1500, check=True)
+    try:
+        result = subprocess.run(["/usr/local/bin/codex", "exec", "--skip-git-repo-check", "--ephemeral",
+                                 "--sandbox", "workspace-write", "--json", "-"], cwd=repo,
+                                input=prompt, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=1500)
+        stdout, interrupted = result.stdout, bool(result.returncode)
+    except subprocess.TimeoutExpired as exc:
+        stdout, interrupted = (exc.stdout or b"").decode("utf-8", errors="replace"), True
     usage = {}
     answer = ""
-    for line in result.stdout.splitlines():
-        event = json.loads(line)
-        if event["type"] == "turn.completed":
+    messages = []
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            interrupted = True
+            messages.append(dict(role="CLI error", text="Incomplete JSON event"))
+            continue
+        kind = event.get("type")
+        if kind == "turn.completed":
             usage = event.get("usage", {})
-        if event.get("type") == "item.completed" and event["item"]["type"] == "agent_message":
-            answer = event["item"]["text"]
+        elif kind in ("error", "turn.failed"):
+            error = event.get("error", {})
+            messages.append(dict(role="CLI error", text=event.get("message") or error.get("message", kind)))
+            if kind == "turn.failed":
+                interrupted = True
+        elif kind == "item.completed":
+            item = event["item"]
+            if item["type"] == "agent_message":
+                answer = item["text"]
+                messages.append(dict(role="Codex", text=answer))
+            elif item["type"] in ("command_execution", "file_change", "mcp_tool_call", "web_search"):
+                messages.append(dict(role=item["type"], text=json.dumps(item, ensure_ascii=False, indent=2)))
+    receipt = dict(prompt=prompt, answer=answer, usage=usage, messages=messages)
+    if interrupted:
+        print(json.dumps(dict(receipt, files={}, interrupted=True)))
+        sys.exit()
     updates = {}
     for path in repo.rglob("*.py"):
         if path.is_symlink() or not path.resolve().is_relative_to(repo) or path.stat().st_size > 200000:
-            raise ValueError("Unexpected file")
+            messages.append(dict(role="Supervisor", text="Unexpected file"))
+            print(json.dumps(dict(receipt, files={}, interrupted=True)))
+            sys.exit()
         name = path.relative_to(repo)
         if original.get(name) != path.read_bytes():
             updates[str(name)] = path.read_text()
-    print(json.dumps(dict(files=updates, answer=answer, usage=usage)))
+    print(json.dumps(dict(receipt, files=updates)))

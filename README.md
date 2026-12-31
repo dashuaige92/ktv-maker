@@ -425,6 +425,14 @@ Expand a song under Song history to see its failed attempts, saved debugger
 outcomes and links to verified repair commits. Automatic retries show the next
 attempt number. Older attempts may be missing timestamps or repair outcomes.
 
+Select **Automated debugging** in Song history to find songs included in an
+Oracle Codex call, including songs that later completed. Expand a song and open
+**Conversation** under its failed attempt. Songs in a batch share a transcript.
+The call count measures inclusion in investigations. Check the final RETRY line,
+verified release and subsequent attempt to see which songs were actually retried.
+A historical reply can only show the saved proposal. A pending call shows its
+prompt until the runner returns. Reopen the conversation to see the latest data.
+
 ## Debugger ownership and usage
 
 The active debugger samples the account-wide Codex weekly meter around its

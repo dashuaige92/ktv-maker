@@ -1,13 +1,103 @@
+import io
 import json
+import runpy
+import subprocess
+import tarfile
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 import weekly
 import cloud_debug
+import monitor
 
 
 class Budget(unittest.TestCase):
+    @patch("cloud_debug.check_login")
+    @patch("weekly.weekly", return_value=(100, 20))
+    def test_conversations_survive_interruption_and_retry(self, sample, login):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            config = root / "config.json"
+            config.write_text(json.dumps(dict(auth="chatgpt", weekly_runs=2)))
+            videos = {"abcdefghijk": 2, "12345678901": 3}
+            (root / "dashboard.json").write_text(json.dumps(dict(
+                at=cloud_debug.time.time(), songs=[
+                    dict(id=video, status="Failed", listed=True, attempt=attempt)
+                    for video, attempt in videos.items()])))
+
+            def simulate(server, work, batch, ids, propose):
+                folder = work / ("repair-" + batch)
+                folder.mkdir(exist_ok=True)
+                (folder / "plan.json").write_text(json.dumps(dict(
+                    evidence={video: {"id": videos[video]} for video in ids})))
+                propose(root, 'Instructions\nLive Oracle evidence follows.\n{"private":"evidence"}',
+                        folder / "proposal.txt")
+                return "No verified repair proposed."
+
+            output = dict(files={}, answer="RETRY NONE", messages=["Investigating", "RETRY NONE"])
+            interrupted = dict(output, messages=["Investigating"], interrupted=True)
+            with patch.multiple(cloud_debug, ROOT=root, CONFIG=config, STATE=root / "cloud-state.json",
+                                repair=simulate), patch.object(cloud_debug, "isolated",
+                                side_effect=[interrupted, output]), patch.object(monitor, "ROOT", root):
+                with self.assertRaisesRegex(RuntimeError, "Codex invocation interrupted"):
+                    cloud_debug.main()
+                self.assertEqual(list(root.glob("repair-*/proposal.txt")), [])
+                cloud_debug.main()
+                history = monitor.repair_history()
+            self.assertEqual(set(history), set(videos.items()))
+            self.assertNotIn("Investigating", json.dumps(list(history.values())))
+            with patch.object(monitor, "ROOT", root):
+                for repairs in history.values():
+                    first, second = [monitor.conversation_data(call["key"])
+                                     for call in repairs[0]["conversations"]]
+                    self.assertEqual(first["status"], "Invocation interrupted")
+                    self.assertEqual(first["messages"], ["Investigating"])
+                    self.assertEqual(second["messages"], output["messages"])
+                    self.assertIn('{"private":"evidence"}', second["prompt"])
+                    self.assertGreaterEqual(second["finished_at"], second["started_at"])
+
+    @patch("tarfile.TarFile.extractall")
+    def test_full_cli_messages_and_timeout(self, extract):
+        payload = io.BytesIO()
+        payload.write(b'"Oracle WORK_FOLDER"\n')
+        with tarfile.open(fileobj=payload, mode="w"):
+            pass
+        messages = ["message " + str(n) for n in range(10)] + ["x" * 10000]
+        events = [dict(type="item.completed", item=dict(type="agent_message", text=text))
+                  for text in messages]
+        events.insert(1, dict(type="item.completed", item=dict(type="command_execution", command="test")))
+        stdout = "\n".join(json.dumps(event) for event in events)
+        for timeout in (False, True):
+            payload.seek(0)
+            with patch("sys.stdin") as stdin, patch("sys.stdout", new_callable=io.StringIO) as output, \
+                    patch("subprocess.run") as run:
+                stdin.buffer = payload
+                if timeout:
+                    run.side_effect = subprocess.TimeoutExpired("codex", 1500, output=stdout.encode())
+                    with self.assertRaises(SystemExit):
+                        runpy.run_path("isolated_debug.py")
+                else:
+                    run.return_value = subprocess.CompletedProcess([], 0, stdout)
+                    runpy.run_path("isolated_debug.py")
+                result = json.loads(output.getvalue())
+                self.assertEqual(result["prompt"], run.call_args.kwargs["input"])
+                self.assertEqual(result.get("interrupted", False), timeout)
+                self.assertEqual(result["messages"][1]["role"], "command_execution")
+                self.assertEqual([m["text"] for m in result["messages"] if m["role"] == "Codex"], messages)
+
+    def test_proposal_only_and_restricted_paths(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(monitor, "ROOT", Path(tmp)):
+            folder = Path(tmp) / "repair-0123456789abcdef-2"
+            folder.mkdir()
+            self.assertEqual(monitor.conversation_index(folder), [])
+            reply = "Long reply " * 1000
+            (folder / "proposal.txt").write_text(reply)
+            call, = monitor.conversation_index(folder)
+            self.assertEqual(monitor.conversation_data(call["key"])["messages"], [reply])
+            self.assertFalse(monitor.conversation_data(folder.name + "/plan.json"))
+            self.assertFalse(monitor.conversation_data("../proposal.txt"))
+
     def test_running_account_and_reset(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(weekly, "weekly") as sample:
             path = Path(tmp) / "quota.json"

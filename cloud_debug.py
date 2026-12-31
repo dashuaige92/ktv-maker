@@ -96,7 +96,22 @@ def main():
             status("Investigating", state)
             if previous:
                 prompt += "\nPrevious investigation outcome: " + previous["outcome"]
-            output = isolated(repo, prompt)
+            transcript = receipt.with_name(f"conversation-{time.time_ns()}.json")
+            conversation = dict(prompt=prompt, started_at=time.time(), messages=[], status="Reply pending")
+            save_json(transcript, json.dumps(conversation))
+            try:
+                output = isolated(repo, prompt)
+            except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+                conversation.update(status="Invocation interrupted", finished_at=time.time())
+                save_json(transcript, json.dumps(conversation))
+                raise
+            conversation.update(prompt=output.get("prompt", prompt), finished_at=time.time(),
+                                messages=output.get("messages", [output["answer"]]),
+                                usage=output.get("usage", {}),
+                                status="Invocation interrupted" if output.get("interrupted") else "Reply received")
+            save_json(transcript, json.dumps(conversation))
+            if output.get("interrupted"):
+                raise RuntimeError("Codex invocation interrupted")
             record("debugger", output.get("usage"))
         state["usage"] = output.get("usage", {})
         save_json(STATE, json.dumps(state))

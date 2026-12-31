@@ -2,6 +2,7 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f4f6f8;color:#172337;font:15px/1.5 system-ui,sans-serif}main{max-width:1190px;margin:auto;padding:32px 4vw}header,nav,.row,.line{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}header{margin-bottom:28px}h1,h2,p{margin:0}h1{font-size:22px;letter-spacing:-.6px}h2{font-size:19px}small,.muted{color:#54657a;font-size:13px}a{color:#076858;text-decoration:none;font-weight:600}a:hover{text-decoration:underline}.brand{display:inline-flex;gap:3px;background:#137868;align-items:center;padding:8px;border-radius:10px;vertical-align:middle;margin-right:10px}.brand i{width:3px;height:12px;border-radius:5px;background:white}.brand i:nth-child(2){height:22px}.brand i:nth-child(4){height:17px}.cards{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:16px 0}button,input,select{font:inherit;color:inherit;border:1px solid #dbe1e8;border-radius:10px;background:white;padding:9px 12px}button{cursor:pointer;text-align:left}.cards button{padding:15px;font-size:14px}.cards b{display:block;font-size:32px;line-height:1.3;letter-spacing:-1px}.cards button:hover,button.on{border-color:#117466;box-shadow:0 0 0 1px #117466}.box{background:white;border:1px solid #dfe5ea;border-radius:16px;overflow:hidden}.hero{background:#142b36;color:white;padding:22px 24px;border-radius:16px}.hero small{color:#add5d2}.hero h2{font-size:23px}.hero p{margin-top:7px;color:#c5d5de}.tag{border-radius:6px;background:#edf1f7;color:#46607d;padding:4px 9px;font-size:13px;font-weight:600;white-space:nowrap}.Completed,.ok{background:#d7f6e9;color:#096049}.Processing{background:#dbeafe;color:#1e40af}.Failed,.bad,.Rejected{background:#ffebe7;color:#a23a2a}.YouTube,.Deferred{background:#fff2d6;color:#835911}nav{padding:18px}.list{display:grid;grid-template-columns:2fr 1fr 1.25fr 1fr 16px;gap:10px;padding:15px 20px;align-items:center}.list>div{overflow-wrap:anywhere}.list small{display:block}.head{background:#f6f8fa;font-size:12px;letter-spacing:.07em;text-transform:uppercase;color:#637286}summary{cursor:pointer;list-style:none;border-top:1px solid #e9edf1}summary:hover,.info{background:#f7fafb}summary:after{content:'＋'}details[open] summary:after{content:'−'}.info{padding:6px 22px 22px}.info p{margin:8px 0}.segments{display:flex;gap:8px;flex-wrap:wrap;padding:10px 0}.segments div{background:white;border:1px solid #dee7eb;border-radius:8px;padding:8px 14px}.segments b{display:block}footer{padding:18px 0}.line{margin:14px 0 23px}#banner{margin-bottom:15px}.metric{flex:1;min-width:130px}.metric b{display:block}input{width:200px}#search{max-width:100%}@media(max-width:720px){main{padding:18px 12px}.cards{grid-template-columns:repeat(3,1fr);gap:6px}.cards button{padding:9px;font-size:12px}.cards b{font-size:24px}.head{display:none}.list:not(.head){grid-template-columns:1fr auto;padding:12px}.list:after{display:none}.hero{padding:16px}.line{gap:10px}.metric{min-width:44%}nav{padding:12px}input{width:100%}}
 .origin{display:inline-block;margin:4px 0 2px;padding:1px 7px;font-size:12px}.viewer{background:#f3e5ff;color:#7123a2}.auto{background:#e6edf3;color:#364f66}
+dialog{width:min(900px,92vw);padding:0;border:1px solid #dee7eb;border-radius:14px;color:inherit}dialog::backdrop{background:#142b3677}dialog form{position:sticky;top:0;background:white;padding:14px 20px;border-bottom:1px solid #dee7eb}#transcript{padding:18px}#transcript pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:#f4f6f8;border-radius:8px}.call{display:block;margin:8px 0;color:#076858}
 </style>
 <main><header><h1><span class=brand><i></i><i></i><i></i><i></i></span>KTV Maker <small> / Operations</small></h1><div class=row><a href="https://github.com/dashuaige92/ktv-maker-ops/issues">Incidents ↗</a><a href="https://music.youtube.com/playlist?list=PLN7oshUUYJmo">Failed playlist ↗</a><span class=tag id=health>Connecting</span></div></header>
 <div id=banner role=status></div><section class=hero id=hero>Reading Oracle…</section>
@@ -10,10 +11,15 @@
 <div class=info><div id=usage class=segments></div><small>Worker estimates since midnight Pacific. Upload calls have a separate allowance. Earlier usage and quota holds are grouped together.</small>
 <p><a href="https://console.cloud.google.com/apis/api/youtube.googleapis.com/quotas?project=ktv-maker">View all project usage on Google Cloud ↗</a></p></div></details>
 <details class=box id=manage style="margin:16px 0"><summary class=row style="padding:16px"><b>Manage queue</b><small id=waiting></small></summary><div id=requests class=info></div></details>
-<section class=box><nav><h2>Song history <small id=count></small></h2><div class=row><input type=search id=search placeholder="Search titles or video IDs" aria-label="Search songs"><select id=origin aria-label="Song source"><option value="">All sources</option><option value="viewer">Viewer requests</option><option value="auto">Automated queue</option><option value="unknown">Unknown source</option></select><select id=filter aria-label="Status"><option>All songs</option><option>Processing</option><option>Deferred</option><option>Rejected</option><option>Queued</option><option>YouTube</option><option>Failed</option><option>On Failed playlist</option><option>With incidents</option><option>Flagged</option><option>Completed</option></select></div></nav>
+<section class=box><nav><h2>Song history <small id=count></small></h2><div class=row><input type=search id=search placeholder="Search titles or video IDs" aria-label="Search songs"><select id=origin aria-label="Song source"><option value="">All sources</option><option value="viewer">Viewer requests</option><option value="auto">Automated queue</option><option value="unknown">Unknown source</option></select><select id=filter aria-label="Status"><option>All songs</option><option>Processing</option><option>Deferred</option><option>Rejected</option><option>Queued</option><option>YouTube</option><option>Failed</option><option>On Failed playlist</option><option>Automated debugging</option><option>With incidents</option><option>Flagged</option><option>Completed</option></select></div></nav>
 <div class="list head"><span>Song</span><span>Status</span><span>Latest stage</span><span>Run time</span></div><div id=songs></div></section>
 <footer class="muted row"><span id=stamp></span><a href="https://github.com/dashuaige92/ktv-maker/commits/main/">Deployment history ↗</a></footer>
-</main><script>
+</main>
+<dialog id="audit" aria-labelledby="auditTitle">
+ <form method="dialog" class="row"><h2 id="auditTitle">Debugger conversation</h2><button>Close</button></form>
+ <div id="transcript"></div>
+</dialog>
+<script>
 const $=id=>document.getElementById(id), esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'), clock=t=>new Date(t*1000).toLocaleString(), dur=n=>{if(!Number.isFinite(n))return '—';n=Math.max(0,Math.round(n));return (n>=3600?Math.floor(n/3600)+'h ':'')+(n>=60?Math.floor(n/60)%60+'m ':'')+n%60+'s'};
 let data;
 const originTag=s=>s.origin==='viewer'?'<span class="tag origin viewer">Viewer request</span>':s.origin==='auto'?'<span class="tag origin auto">Automated queue</span>':'<span class="tag origin">Unknown source</span>';
@@ -62,14 +68,40 @@ function songDates(s){
  const dates=[['Queued',s.queued_at],['Started',s.started_at],['Finished',s.finished_at],['Uploaded',s.uploaded_at]];
  return dates.filter(([,t])=>t).sort((a,b)=>a[1]-b[1]).map(([label,t])=>label+' '+new Date(t*1000).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}))
 }
+function callCount(song){
+ return (song.failures||[]).reduce((total,a)=>total+a.repairs.reduce((n,r)=>n+(r.conversations?.length||0),0),0);
+}
+$('songs').addEventListener('click',async event=>{
+ const button=event.target.closest('[data-call]');
+ if(!button)return;
+ const panel=$('transcript'), key=button.dataset.call;
+ panel.dataset.key=key;
+ panel.textContent='Loading conversation...';
+ $('auditTitle').textContent=button.closest('details').querySelector('strong').textContent+' / '+button.textContent;
+ $('audit').showModal();
+ $('audit').scrollTop=0;
+ try{
+  const response=await fetch('/conversation/'+key,{headers:{'X-KTV-Token':token}});
+  if(!response.ok)throw Error();
+  const c=await response.json();
+  if(panel.dataset.key!==key)return;
+  const block=(role,text)=>'<b>'+esc(role)+'</b><pre>'+esc(text)+'</pre>';
+  panel.innerHTML=(c.prompt?block('Oracle prompt',c.prompt):'<p>Original prompt unavailable.</p>')+
+   (c.messages||[]).map(m=>typeof m==='string'?block('Codex',m):block(m.role,m.text)).join('')+
+   '<small>'+esc(c.status)+(c.finished_at?' &middot; '+esc(clock(c.finished_at)):'')+'</small>';
+ }catch{
+  if(panel.dataset.key===key)panel.textContent='Conversation unavailable. Close and reopen to retry.';
+ }
+});
 function failureHistory(s){
  const failures=s.failures||[];
  if(!failures.length)return '';
  return '<h3>Failed attempts ('+failures.length+')</h3><ol>'+failures.map(a=>{
   const repairs=a.repairs.map(r=>{
    const commit=/^[a-f0-9]{40}$/.test(r.commit||'')? ' · <a href="https://github.com/dashuaige92/ktv-maker/commit/'+r.commit+'">'+r.commit.slice(0,7)+'</a>':'';
+   const calls=(r.conversations||[]).map(c=>'<button class="call" data-call="'+esc(c.key)+'">Conversation &middot; '+esc(clock(c.at))+' &middot; '+esc(c.status)+'</button>').join('');
    return '<li>Repair '+esc(r.round)+' · Prepared '+esc(clock(r.prepared_at))+' · '+esc(r.outcome)+
-    (r.verified_at?' '+esc(clock(r.verified_at)):'')+commit+'</li>';
+    (r.verified_at?' '+esc(clock(r.verified_at)):'')+commit+calls+'</li>';
   }).join('');
   return '<li><p><b>Attempt #'+esc(a.attempt)+'</b> · '+(a.failed_at?esc(clock(a.failed_at)):'Failure time unavailable')+
     (a.reason?' · '+esc(a.reason):'')+'</p>'+
@@ -113,14 +145,14 @@ function show(){
  const order={Processing:0,Deferred:1,Rejected:2,Queued:3,YouTube:4,Failed:5,Completed:7};
  const rank=s=>order[s.status]??6;
  const source=$('origin').value;
- const rows=all.filter(s=>(!source||(s.origin||'unknown')===source)&&(filter==='All songs'||s.status===filter||filter==='With incidents'&&(s.past.length||s.reason)||filter==='On Failed playlist'&&s.listed||filter==='Flagged'&&s.flagged)&&(s.id+' '+s.title).toLowerCase().includes(q)).sort((a,b)=>rank(a)-rank(b));
+ const rows=all.filter(s=>(!source||(s.origin||'unknown')===source)&&(filter==='All songs'||s.status===filter||filter==='Automated debugging'&&callCount(s)>0||filter==='With incidents'&&(s.past.length||s.reason)||filter==='On Failed playlist'&&s.listed||filter==='Flagged'&&s.flagged)&&(s.id+' '+s.title).toLowerCase().includes(q)).sort((a,b)=>rank(a)-rank(b));
  $('count').textContent=rows.length+' of '+all.length;
  $('songs').innerHTML=rows.map(s=>{
- const dates=songDates(s);
+ const dates=songDates(s), calls=callCount(s);
  const r=s.runs.at(-1),end=r?.end||(s.status==='Processing'?d.at:undefined),id='v'+s.id;
  const link=/^https:\/\/(www\.youtube\.com\/watch\?v=|youtu\.be\/)[\w-]{11}$/.test(s.url)?' · <a href="'+esc(s.url)+'">KTV upload ↗</a>':'';
  const comments=(s.comments||[]).map((url,i)=>' · <a href="'+esc(url)+'">Comment'+(s.comments.length>1?' '+(i+1):'')+' ↗</a>').join('');
- return '<details id="'+id+'" '+(open.has(id)?'open':'')+'><summary class=list><div><strong>'+esc(s.title)+'</strong><br>'+originTag(s)+'<small>'+s.id+(s.retry?' · retry':'')+(s.flagged?' · flagged':'')+(dates.length?' · '+esc(dates.at(-1)):'')+'</small></div><div><span class="tag '+s.status+'">'+label(s.status)+'</span></div><div>'+(s.status==='Queued'&&s.upload_ready?'<span class="tag ok">Waiting for upload</span>':esc(s.status==='YouTube'?'YouTube processing':s.status==='Queued'?(s.gpu_pending?'Waiting for PC GPU':'Waiting for Oracle'):s.status==='Deferred'?'Retry cooldown':r?.stages.at(-1)[0]||'—'))+'</div><div>'+dur(end-r?.start)+'</div></summary><div class=info><a href="https://youtu.be/'+s.id+'">Source ↗</a>'+comments+link+' · <a href="https://github.com/dashuaige92/ktv-maker-ops/issues?q='+s.id+'">Incident history ↗</a>'+
+ return '<details id="'+id+'" '+(open.has(id)?'open':'')+'><summary class=list><div><strong>'+esc(s.title)+'</strong><br>'+originTag(s)+(calls?'<small>Debugger calls &middot; '+calls+'</small>':'')+'<small>'+s.id+(s.retry?' · retry':'')+(s.flagged?' · flagged':'')+(dates.length?' · '+esc(dates.at(-1)):'')+'</small></div><div><span class="tag '+s.status+'">'+label(s.status)+'</span></div><div>'+(s.status==='Queued'&&s.upload_ready?'<span class="tag ok">Waiting for upload</span>':esc(s.status==='YouTube'?'YouTube processing':s.status==='Queued'?(s.gpu_pending?'Waiting for PC GPU':'Waiting for Oracle'):s.status==='Deferred'?'Retry cooldown':r?.stages.at(-1)[0]||'—'))+'</div><div>'+dur(end-r?.start)+'</div></summary><div class=info><a href="https://youtu.be/'+s.id+'">Source ↗</a>'+comments+link+' · <a href="https://github.com/dashuaige92/ktv-maker-ops/issues?q='+s.id+'">Incident history ↗</a>'+
  (dates.length?'<p>'+esc(dates.join(' · '))+' (local time)</p>':'')+
  (s.reason&&(!s.failures?.length||s.status!=='Failed')?'<p><b>Issue</b> · '+esc(s.reason)+'</p>':'')+
  (s.status==='YouTube'?'<p>Upload received. Waiting for the worker to verify YouTube processing and finish follow-up tasks. Checks share the song queue.</p>':'')+

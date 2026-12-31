@@ -6,6 +6,13 @@ Use one fresh conversation per milestone. Read only the relevant README sections
 
 Discovery reserves 90 slots for Vocaloid. Classic anime, deep cuts and franchises each have 270. Use the brief for category deficits and retain overflow for later rotations.
 
+## Debugger conversations (#63)
+
+Keep one private conversation receipt per Oracle repair invocation, including
+the prompt with evidence, visible Codex replies, tool events and interruption
+status. The dashboard indexes calls by plan and failed attempt and fetches
+the transcript on demand. A prepared plan alone does not count as a call.
+
 ## Dashboard song history (#81, #82)
 
 Show viewer requests in purple and automated songs in slate. Use original request history across retries, favor viewer interest for overlapping sources and leave untraceable songs unknown.

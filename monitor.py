@@ -171,6 +171,36 @@ def waiting(db, channel):
     return [g for g in groups.values() if g["items"] or g["importing"]]
 
 
+def conversation_data(key):
+    match = re.fullmatch(r"(repair-[0-9a-f]{16}(?:-[0-9]+)?)/(conversation-[0-9]+\.json|proposal\.txt)", key)
+    if not match:
+        return {}
+    path = ROOT / match[1] / match[2]
+    if path.is_symlink() or path.parent.is_symlink():
+        return {}
+    if path.name == "proposal.txt":
+        try:
+            return dict(status="Historical reply only", messages=[path.read_text(encoding="utf-8")])
+        except (OSError, UnicodeError):
+            return {}
+    return read(path)
+
+
+def conversation_index(folder):
+    calls = []
+    for path in sorted(folder.glob("conversation-*.json")):
+        key = folder.name + "/" + path.name
+        entry = conversation_data(key)
+        if entry:
+            calls.append(dict(key=key, at=entry.get("started_at") or path.stat().st_mtime,
+                              status=entry["status"] if "started_at" in entry else "Partial historical log"))
+    proposal = folder / "proposal.txt"
+    if not calls and proposal.is_file() and proposal.stat().st_size:
+        calls.append(dict(key=folder.name + "/proposal.txt", at=proposal.stat().st_mtime,
+                          status="Historical reply only"))
+    return calls
+
+
 def repair_history():
     """Read existing repair receipts without publishing raw evidence or model output."""
     history = {}
@@ -198,7 +228,7 @@ def repair_history():
             outcome = "Release verified"
         elif state.get("number") == number + 1:
             outcome = state.get("outcome", outcome)
-        repair = dict(round=number + 1, prepared_at=prepared, verified_at=deployed,
+        repair = dict(conversations=conversation_index(folder), round=number + 1, prepared_at=prepared, verified_at=deployed,
                       commit=release[1] if release else None, outcome=outcome)
         for video, item in evidence.items():
             if type(item.get("id")) is int:
@@ -369,9 +399,17 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get("Host") not in ("localhost:8765", "127.0.0.1:8765"):
             return self.send_error(403)
-        if self.path not in ("/", "/status.json"):
+        if self.path.startswith("/conversation/"):
+            if self.headers.get("X-KTV-Token") != TOKEN:
+                return self.send_error(403)
+            entry = conversation_data(self.path.removeprefix("/conversation/"))
+            if not entry:
+                return self.send_error(404)
+            data = json.dumps(entry).encode()
+        elif self.path in ("/", "/status.json"):
+            data = Path("dashboard.html" if self.path == "/" else "work/dashboard.json").read_bytes()
+        else:
             return self.send_error(404)
-        data = Path("dashboard.html" if self.path == "/" else "work/dashboard.json").read_bytes()
         self.send_response(200)
         if self.path == "/status.json":
             self.send_header("X-KTV-Token", TOKEN)
