@@ -506,8 +506,8 @@ normalizes artist/title identity and keeps the first source for each identity.
 Reimport the same identity and video ID to update score and category.
 Include version distinctions in the title. No automatic source resolution yet.
 
-Targets are anime_new 225, anime_classic 300, pop_new 150, pop_classic 75,
-anime_deep 300, franchise 300 and vtuber 150. Sort each category by score
+Targets are anime_new 225, anime_classic 270, pop_new 150, pop_classic 75,
+anime_deep 270, franchise 270, vtuber 150 and vocaloid 90. Sort each category by score
 and interleave proportionally. Leave unfilled quotas open.
 
 Sync requires both installations on this revision and a batch-capable SSH
@@ -534,7 +534,7 @@ catalogue, restart, interrupted transfer and mocked SSH checks.
 Use the same PC working directory as discovery.py. Read one brief and
 choose fresh leads for categories with shortages. Use current release or
 chart evidence for trending picks, long-term familiarity for classics,
-and specific fan demand for deeper cuts, franchises and VTubers. Never
+and specific fan demand for deeper cuts, franchises and VTubers. For vocaloid, favor popular original Vocaloid recordings across producers and eras. Verify the vocal version for producers who also release human vocals. Never
 copy the sample lists. The curator assigns categories and scores. Use
 an exact title for anime tie-ins or artists spanning multiple categories.
 Omit title only when the artist's catalogue fits the category.

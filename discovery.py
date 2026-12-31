@@ -16,8 +16,8 @@ from lookup import youtube_id
 import housekeeping
 
 ROOT = Path("work")
-TARGET = dict(anime_new=225, anime_classic=300, pop_new=150, pop_classic=75,
-              anime_deep=300, franchise=300, vtuber=150)
+TARGET = dict(anime_new=225, anime_classic=270, pop_new=150, pop_classic=75,
+              anime_deep=270, franchise=270, vtuber=150, vocaloid=90)
 LIMIT = 3000
 VIDEO = re.compile(r"[a-zA-Z0-9_-]{11}")
 

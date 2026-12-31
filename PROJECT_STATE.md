@@ -2,6 +2,10 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Vocaloid (#83)
+
+Discovery reserves 90 slots for Vocaloid. Classic anime, deep cuts and franchises each have 270. Use the brief for category deficits and retain overflow for later rotations.
+
 ## Dashboard song history (#81, #82)
 
 Show viewer requests in purple and automated songs in slate. Use original request history across retries, favor viewer interest for overlapping sources and leave untraceable songs unknown.

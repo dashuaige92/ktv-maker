@@ -31,7 +31,7 @@ class CuratorTests(unittest.TestCase):
     def test_budget_and_expansion(self):
         report = self.run_batch(budget=2)
         self.assertEqual(report["counts"]["calls"], 2)
-        self.assertEqual(report["needed"]["franchise"], 299)
+        self.assertEqual(report["needed"]["franchise"], 269)
         self.assertLess(len(encode(report)), 500)
         self.assertEqual(self.run_batch()["counts"]["added"], 3)
         self.assertEqual(self.db.execute("SELECT count(*) FROM evidence").fetchone()[0], 4)

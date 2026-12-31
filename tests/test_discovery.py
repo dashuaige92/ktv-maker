@@ -90,6 +90,8 @@ class DiscoveryTest(unittest.TestCase):
         self.db.executemany("INSERT INTO history VALUES(?)", ((str(i+10000).zfill(11),) for i in range(20000)))
         data = d.snapshot(self.db)
         self.assertEqual(len(data["songs"]),1500)
+        self.assertEqual(d.TARGET["vocaloid"], 90)
+        self.assertEqual(data["songs"], d.snapshot(self.db)["songs"])
         self.assertEqual(data["songs"][0]["score"],100)
         d.receive(self.root, data)
         summary = d.preview(self.root, set())
