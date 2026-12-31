@@ -98,6 +98,17 @@ class Budget(unittest.TestCase):
             self.assertFalse(monitor.conversation_data(folder.name + "/plan.json"))
             self.assertFalse(monitor.conversation_data("../proposal.txt"))
 
+    def test_windows_archive_is_read_only_history(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(monitor, "ROOT", Path(tmp)):
+            self.assertFalse(monitor.conversation_data("windows-reply"))
+            receipt = dict(at=1, verified=2, attempts={"song": 7}, commit="a"*40, reply="Saved")
+            (Path(tmp) / "windows-reply.json").write_text(json.dumps(receipt))
+            for _ in range(2):
+                repair, = monitor.repair_history()[("song", 7)]
+                call, = repair["conversations"]
+                self.assertEqual(monitor.conversation_data(call["key"])["messages"], ["Saved"])
+                self.assertFalse(list(Path(tmp).glob("repair-*")))
+
     def test_running_account_and_reset(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(weekly, "weekly") as sample:
             path = Path(tmp) / "quota.json"

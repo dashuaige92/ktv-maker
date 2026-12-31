@@ -171,7 +171,13 @@ def waiting(db, channel):
     return [g for g in groups.values() if g["items"] or g["importing"]]
 
 
+WINDOWS_REPLY = "Windows debugger · historical reply only"
+
+
 def conversation_data(key):
+    if key == "windows-reply":
+        archive = read(ROOT / "windows-reply.json")
+        return dict(status=WINDOWS_REPLY, messages=[archive["reply"]]) if archive else {}
     match = re.fullmatch(r"(repair-[0-9a-f]{16}(?:-[0-9]+)?)/(conversation-[0-9]+\.json|proposal\.txt)", key)
     if not match:
         return {}
@@ -204,6 +210,14 @@ def conversation_index(folder):
 def repair_history():
     """Read existing repair receipts without publishing raw evidence or model output."""
     history = {}
+    archive = read(ROOT / "windows-reply.json")
+    if archive:
+        call = dict(key="windows-reply", at=archive["at"], status=WINDOWS_REPLY)
+        repair = dict(conversations=[call], round=1, prepared_at=archive["at"],
+                      verified_at=archive["verified"], commit=archive["commit"],
+                      outcome="Windows debugger · release verified")
+        for video, attempt in archive["attempts"].items():
+            history[(video, attempt)] = [repair]
     rounds = read(ROOT / "cloud-state.json").get("rounds", {})
     for folder in ROOT.glob("repair-*"):
         batch = re.fullmatch(r"repair-([0-9a-f]{16})(?:-(\d+))?", folder.name)

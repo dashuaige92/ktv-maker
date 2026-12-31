@@ -12,6 +12,8 @@ Keep one private conversation receipt per Oracle repair invocation, including
 the prompt with evidence, visible Codex replies, tool events and interruption
 status. The dashboard indexes calls by plan and failed attempt and fetches
 the transcript on demand. A prepared plan alone does not count as a call.
+The private Windows reply archive is indexed by exact attempt separately from
+Oracle repair state. The repair relay accepts only the original file digest.
 
 ## Dashboard song history (#81, #82)
 
