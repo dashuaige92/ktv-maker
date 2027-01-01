@@ -27,6 +27,28 @@ class TestGuides(unittest.TestCase):
         self.assertNotIn("Dialogue: 3,", ass)
         self.assertIn(",780)", ass)
 
+    def test_reading_uses_base_interval_and_own_width(self):
+        cues = ktv.parse_lrc("[00:01.00]<00:01.00>あ｜夜空《そら》へ<00:05.00>")
+        for guides in (None, interleaved.Guides(model=None)):
+            ass = ktv.make_ass(cues, FONT, guides=guides)
+            red = {line.split("}")[-1]: line for line in ass.splitlines()
+                   if line.startswith("Dialogue: 1,")}
+            for text in ("そら", "夜", "空"):
+                self.assertIn(r"\t(1750,3750,", red[text])
+            self.assertEqual(red["夜"].split(r"\clip", 1)[1].split("}")[0],
+                             red["空"].split(r"\clip", 1)[1].split("}")[0])
+            self.assertNotEqual(red["そら"].split(r"\clip", 1)[1].split("}")[0],
+                                red["夜"].split(r"\clip", 1)[1].split("}")[0])
+            self.assertIn(r"\t(750,1750,", red["あ"])
+            self.assertIn(r"\t(3750,4750,", red["へ"])
+            self.assertEqual(cues[0].segments[0][:2], (1000, 5000))
+
+    def test_lead_at_row_boundary(self):
+        self.assertEqual(ktv.sweep_clip(100, [(1000, 1500, 200)], 1000),
+                         r"\clip(100,0,150,1080)\t(0,250,\clip(100,0,200,1080))")
+        self.assertEqual(ktv.sweep_clip(100, [(0, 100, 200)], 0),
+                         r"\clip(100,0,200,1080)")
+
     def test_row_positions_timing_and_comment(self):
         guides = interleaved.Guides({"夜空に星": "Stars in the sky"}, model=None)
         ass = ktv.make_ass(ktv.parse_lrc(SONG), FONT, guides=guides)
@@ -35,7 +57,7 @@ class TestGuides(unittest.TestCase):
         self.assertIn(r"\fs" + str(guides.romaji_size) + r"\fscx", ass)
         self.assertIn(",655)", ass)
         self.assertIn(",980)", ass)
-        self.assertIn(r"\t(200,1000,", ass)
+        self.assertIn(r"\t(0,750,", ass)
         self.assertEqual(guides.rows[0]["segments"][-1][:2], [1500, 2300])
         self.assertIn("Stars in the sky\n夜空に星", guides.comment())
         self.assertNotIn("《", guides.comment())

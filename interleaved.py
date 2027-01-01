@@ -178,27 +178,26 @@ class Guides:
         yield event(2, pos + r"\1c&HFFFFFF&", line)
         # Separate clip intervals keep parenthesized backing vocals unswept.
         prefix = ""
-        clip = ""
+        spans = []
         offset = 0
         # Allow for fallback glyph widths and overhang at the outer edges.
         # Interior breaks stay tight so backing vocals remain unswept.
         edge = max(0, left - 32)
         for a, b, part, sung in sweep_parts(row["segments"], cue, backing):
-            if not sung and clip:
-                yield event(3, pos + r"\1c&H6159FF&" + clip, line)
-                clip = ""
+            if not sung and spans:
+                yield event(3, pos + r"\1c&H6159FF&" + ktv.sweep_clip(origin, spans, clock), line)
+                spans = []
             prefix += part
             start = edge
             offset += advance(self.face, part)
             edge = left + round(offset * scale / 100)
             if sung and part:
-                if not clip:
-                    clip = rf"\clip({start},0,{start},1080)"
+                if not spans:
                     origin = start
                 target = edge + (32 if prefix == line else 0)
-                clip += rf"\t({max(0,a-clock)},{max(1,b-clock)},\clip({origin},0,{target},1080))"
-        if clip:
-            yield event(3, pos + r"\1c&H6159FF&" + clip, line)
+                spans.append((a, b, target))
+        if spans:
+            yield event(3, pos + r"\1c&H6159FF&" + ktv.sweep_clip(origin, spans, clock), line)
 
 
 def backdrop(art, output, foreground=None):

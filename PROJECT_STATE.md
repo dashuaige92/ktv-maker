@@ -2,6 +2,10 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Sweep timing (#85)
+
+Apply the 250 ms lead only in ktv.sweep_clip when generating ASS for lyrics, readings and romaji. Readings follow their base group proportionally. Leave LRC and verification clocks unchanged.
+
 ## Automatic admission (#84)
 
 Future wait deadlines release automatic admission while keeping requests pending. Collection and manual tracks without a future wait retain priority. See test_discovery.py for expiry and repeat admission.

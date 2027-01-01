@@ -24,6 +24,7 @@ STILL_IMAGES = {".jpg", ".jpeg", ".png", ".webp"}
 BACKGROUND_TYPES = STILL_IMAGES | {".mp4", ".mov", ".mkv", ".webm"}
 LYRIC_STRETCH = 1.19
 ROW_WIDTH = 1680
+SWEEP_LEAD_MS = 250
 CHINESE_FONT = Path(__file__).with_name("fonts") / "SourceHanSerifSC-Heavy.otf"
 HAN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U000323af]")
 KANA = re.compile(r"[ぁ-ゖァ-ヺ]")
@@ -382,6 +383,25 @@ def wrap_cue(cue: Cue, measure, *, widths=None, backing=None) -> list[Cue]:
     return rows
 
 
+def sweep_clip(left, spans, clock):
+    """Advance only the highlight, preserving the original ASS event clock."""
+    left = round(left)
+    initial = edge = left
+    transforms = []
+    for start, end, target in spans:
+        a = start - clock - SWEEP_LEAD_MS
+        b = end - clock - SWEEP_LEAD_MS
+        if b <= 0:
+            initial = target
+        else:
+            # Rows first displayed mid-sweep must start partially filled.
+            if a < 0:
+                initial = edge + (target - edge) * (-a) / (b - a)
+            transforms.append(rf"\t({max(0,a)},{max(a+1,b)},\clip({left},0,{round(target)},1080))")
+        edge = target
+    return rf"\clip({left},0,{round(initial)},1080)" + "".join(transforms)
+
+
 def make_ass(cues: list[Cue], font_file: Path, font_override: str | None = None,
              chinese_font: Path = CHINESE_FONT, *, guides=None) -> str:
     from PIL import ImageFont
@@ -446,21 +466,17 @@ def make_ass(cues: list[Cue], font_file: Path, font_override: str | None = None,
             events.extend(guides.events(index, cue, backing, begin, finish, clock_start))
 
         x = 120 if index % 2 == 0 else 1800 - display_width
-        clip_left = max(0, round(x) - 18)
         items = []
-        animation = [rf"\clip({clip_left},0,{clip_left},1080)"]
-        sweep_right = clip_left
-
         unit_index = 0
-        for segment_index, (start, end, lyric) in enumerate(cue.segments):
-            lead_spans = []
-            previous_was_lead = False
+        for start, end, lyric in cue.segments:
+            groups = []
             for raw, visible in lyric_units(lyric):
                 is_chinese = unit_index in chinese
                 reading = readings.get(unit_index)
                 is_backing = unit_index in backing
                 unit_index += 1
                 left = x
+                group = []
                 mark = RUBY.fullmatch(raw)
                 if mark and not is_chinese:
                     reading = mark[2]
@@ -468,40 +484,40 @@ def make_ass(cues: list[Cue], font_file: Path, font_override: str | None = None,
                     width = sum(measure(unit, is_chinese) for unit in glyphs(visible))
                     reading_face = pinyin_face if is_chinese else ruby_face
                     ruby_stretch = min(1.05, width / max(1, reading_face.getlength(reading)))
-                    items.append(("Ruby", reading, x + width / 2, row_y - 75, ruby_stretch,
-                                  is_chinese, is_backing))
+                    reading_width = reading_face.getlength(reading) * round(ruby_stretch * 100) / 100
+                    group.append(("Ruby", reading, x + width / 2, row_y - 75, ruby_stretch,
+                                  is_chinese, reading_width))
                 for unit in glyphs(visible):
                     width = measure(unit, is_chinese)
-                    items.append(("KTV", unit, x + width / 2, row_y, LYRIC_STRETCH,
-                                  is_chinese, is_backing))
+                    group.append(("KTV", unit, x + width / 2, row_y, LYRIC_STRETCH,
+                                  is_chinese, None))
                     x += width
+                groups.append((left, x, is_backing, group))
+
+            # A reading uses its base's share of the sung width, even when
+            # centered over several characters with a very different width.
+            total = sum(hi - lo for lo, hi, muted, _ in groups if not muted)
+            elapsed = 0
+            a = start
+            for left, right, is_backing, group in groups:
                 if not is_backing:
-                    if previous_was_lead:
-                        lead_spans[-1] = (lead_spans[-1][0], x)
-                    else:
-                        lead_spans.append((left, x))
-                previous_was_lead = not is_backing
+                    elapsed += right - left
+                b = start + round((end - start) * elapsed / total) if total else end
+                for style, text, center, y, scale, chinese_unit, reading_width in group:
+                    tags = None
+                    if not is_backing:
+                        lo, hi = left, right
+                        if reading_width is not None:
+                            lo = round(center) - reading_width / 2
+                            hi = round(center) + reading_width / 2
+                        # Cross the glyph bounds linearly, clearing the border at the end.
+                        spans = [(a - 1, a, lo), (a, b, hi), (b, b + 1, hi + 14)]
+                        tags = sweep_clip(lo - 14, spans, clock_start)
+                    items.append((style, text, center, y, scale, chinese_unit, tags))
+                a = b
 
-            start_ms = start // 10 * 10 - clock_start
-            end_ms = end // 10 * 10 - clock_start
-            width = sum(right - left for left, right in lead_spans)
-            if width <= 0:
-                continue
-            elapsed_width = 0.0
-            for left, right in lead_spans:
-                span_start = start_ms + round((end_ms - start_ms) * elapsed_width / width)
-                elapsed_width += right - left
-                span_end = start_ms + round((end_ms - start_ms) * elapsed_width / width)
-                if round(left) > sweep_right and (backing or sweep_right != clip_left):
-                    animation.append(rf"\t({span_start},{span_start + 1},\clip({clip_left},0,{round(left)},1080))")
-                sweep_right = round(right)
-                edge = sweep_right
-                if (segment_index == len(cue.segments) - 1 and right == x) or right < x:
-                    edge += 18
-                animation.append(rf"\t({span_start},{span_end},\clip({clip_left},0,{edge},1080))")
-
-        clip_tags = "".join(animation)
-        for style, text, center, y, scale, is_chinese, is_backing in items:
+        for style, text, center, y, scale, is_chinese, clip_tags in items:
+            is_backing = clip_tags is None
             if not text.strip():
                 continue
             position = rf"\an5\pos({round(center)},{y})\fscx{round(scale * 100)}"
