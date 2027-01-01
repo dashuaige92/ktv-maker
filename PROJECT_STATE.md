@@ -2,6 +2,10 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Audio anchors (#86)
+
+See README for the Latin-script timing gate. Production uses cached Whisper triples without probabilities. No draft transcript fallback. Check logs for Audio anchors and accepted timing, then check the render record separately. Run unittest discovery with test_audio_anchors.py for generated emissions and authored lyrics.
+
 ## Sweep timing (#85)
 
 Apply the 250 ms lead only in ktv.sweep_clip when generating ASS for lyrics, readings and romaji. Readings follow their base group proportionally. Leave LRC and verification clocks unchanged.

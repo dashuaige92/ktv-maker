@@ -110,6 +110,14 @@ The Oracle worker uses KTV_GPU_REMOTE=1. It downloads audio and skips the pendin
 
 An exact UtaTen title and artist match or a selected UtaTen page controls lyrics and readings. If the mix and full vocals both fail alignment, flag timing for review. Only unconfirmed search hits may be rejected in favor of recording-verified LRC candidates.
 
+With NextFire enabled and the local work/models/mms-fa/model.pt checkpoint,
+Latin-script lyrics first use ordered Whisper word pairs and soft MMS_FA
+anchors. At least 65% of both texts and 80% of lines must match, with no
+unmatched run over 14 words. Alternating matches check the resulting path
+(median at most 200 ms and 90th percentile at most 500 ms). These checks
+share a transcript with the guides. Accepted inline LRCs go straight to
+rendering. Ineligible or rejected paths continue through the usual checks.
+
 Untimed published lyrics first run through Whisper and eligible whole-song
 NextFire refinement on the original mix. When none of the lyric candidates
 align, the pipeline retries those same candidates with a full-vocal stem that

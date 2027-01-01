@@ -1,6 +1,7 @@
 """Estimate line timestamps by matching published lyrics to a Whisper transcript."""
 
 from difflib import SequenceMatcher
+import audio_anchors
 import hashlib
 import os
 import json
@@ -445,12 +446,16 @@ def spelling_matches(lines, mix, stem, duration):
 def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, attempts=None):
     japanese = any(KANA.search(line) for line in lines)
     words = transcript(vocals, model, job, japanese)
+    checkpoint = Path(__file__).parent / "work/models/mms-fa/model.pt"
+    use_anchors = not japanese and nextfire and checkpoint.is_file()
     # Resolve the current reference and transcript first. A raw LRC alone
     # can never satisfy this checkpoint, including after a GPU handoff.
     cache = None
     if isinstance(vocals, Path) and vocals.is_file() and job:
         inputs = [file_digest(Path(__file__)).hex(), file_digest(vocals).hex(),
                   duration, str(model), str(nextfire), lines, words, attempts]
+        if use_anchors:
+            inputs.extend([file_digest(Path(audio_anchors.__file__)).hex(), checkpoint.stat().st_mtime_ns])
         key = hashlib.sha256(json.dumps(inputs, ensure_ascii=False).encode()).hexdigest()
         cache = Path(job) / f"verified-timing-{key}.json"
         if cache.is_file():
@@ -462,7 +467,14 @@ def transcribe_lines(lines, vocals, duration, model, job, nextfire=None, *, atte
                     return result
             except (ValueError, TypeError, KeyError, OSError):
                 pass
-    result = match_recording(lines, words, japanese, vocals, duration, nextfire, attempts)
+    result = None
+    if use_anchors:
+        try:
+            result = audio_anchors.refine(lines, words, duration, vocals, checkpoint, cpu_threads())
+        except (ImportError, OSError, RuntimeError, ValueError) as error:
+            print(f"Audio anchors unavailable: {error}", flush=True)
+    if result is None:
+        result = match_recording(lines, words, japanese, vocals, duration, nextfire, attempts)
     if result and cache:
         digest = hashlib.sha256((key + result).encode()).hexdigest()
         save_json(cache, json.dumps(dict(lrc=result, digest=digest)))
