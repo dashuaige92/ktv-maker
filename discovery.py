@@ -173,11 +173,18 @@ def admit(root, db, channel, plan, *, parallel=False):
         return False
     with db:
         db.execute("BEGIN IMMEDIATE")
-        if db.execute("""SELECT 1 FROM requests WHERE phase IN ('collect','ready')
-                       AND author!='system:auto' LIMIT 1""").fetchone():
+        now = int(time.time())
+        # Keep priority for collection and manual work without a future wait.
+        if db.execute("""SELECT 1 FROM requests r WHERE r.author!='system:auto'
+                       AND (r.phase='collect' OR (r.phase='ready' AND EXISTS (
+                           SELECT 1 FROM tracks t
+                           LEFT JOIN settings w ON w.key='wait:'||t.video
+                           WHERE t.request=r.id AND t.result IS NULL
+                             AND (w.value IS NULL OR CAST(w.value AS INTEGER)<=?)
+                       ))) LIMIT 1""", (now,)).fetchone():
             return False
         if not housekeeping.buffer_open(root) or backlog.next_track(
-                db, int(time.time()), preparing=parallel or not plan["background"], parallel=parallel):
+                db, now, preparing=parallel or not plan["background"], parallel=parallel):
             return False
         seen = {row[0] for row in db.execute("SELECT DISTINCT video FROM tracks")}
         for video in videos:

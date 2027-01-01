@@ -2,6 +2,10 @@
 
 Use one fresh conversation per milestone. Read only the relevant README sections after its pipeline design. Update this file when durable decisions change. Keep live numbers in the status command and task history in GitHub issues.
 
+## Automatic admission (#84)
+
+Future wait deadlines release automatic admission while keeping requests pending. Collection and manual tracks without a future wait retain priority. See test_discovery.py for expiry and repeat admission.
+
 ## Vocaloid (#83)
 
 Discovery reserves 90 slots for Vocaloid. Classic anime, deep cuts and franchises each have 270. Use the brief for category deficits and retain overflow for later rotations.

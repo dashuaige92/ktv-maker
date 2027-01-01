@@ -60,6 +60,34 @@ class DiscoveryTest(unittest.TestCase):
             b.page(db, row, [name])
             self.assertEqual(b.next_track(db, 100)["video"], name)
 
+    def test_deferred_retry_does_not_starve_automatic_queue(self):
+        import backlog as b
+        db = b.open_db(self.root, "ch")
+        self.addCleanup(db.close)
+        (self.root/"automatic.enabled").touch()
+        d.receive(self.root, dict(version=1, revision=1, songs=[song(1), song(2)]))
+        video = "abcdefghijk"
+
+        def admit():
+            return d.admit(self.root, db, "ch", dict(background=True), parallel=True)
+
+        with db:
+            b.submit(db, "retry:"+video, "", "operator", video, retry=True)
+        self.assertFalse(admit())
+        with db:
+            b.page(db, db.execute("SELECT * FROM requests").fetchone(), [video])
+            b.put(db, "wait:"+video, "200")
+        with patch("discovery.time.time", return_value=100):
+            self.assertTrue(admit())
+            self.assertFalse(admit())
+            self.assertEqual(b.next_track(db, 100)["video"], "00000000001")
+        with db:
+            b.put(db, "prepared:00000000001", "{}")
+            b.put(db, "prepared:"+video, "{}")
+        with patch("discovery.time.time", return_value=200):
+            self.assertFalse(admit())
+            self.assertEqual(b.next_track(db, 200)["video"], video)
+
     def test_automatic_buffer_during_pacing(self):
         import backlog as b
         db = b.open_db(self.root, "ch")
