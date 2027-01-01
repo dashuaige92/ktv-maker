@@ -100,12 +100,32 @@ def video_lyric_titles(title, artist, channel):
     return variants, cover
 
 
+def _catalog_caption(name):
+    """Remove video promotion around credits before looking for quoted songs."""
+    # A show name can itself be quoted, even inside the song's outer quotes.
+    name = re.sub(r"[(\[][^()\[\]]*(?:主題歌|テーマ|opening theme|ending theme)"
+                  r"[)\]](?=[」』]?\s*(?:music video|mv|$))", "", name, flags=re.I)
+    if embedded := re.search(r"ノンクレジット[^【】]*【([^【】]+[「『][^】]+[」』])】$", name):
+        name = embedded[1]
+    name = re.sub(r"^アニメ[「『][^」』]+[」』]\s*×\s*", "", name)
+    name = re.sub(r"\s+#[^\s#]+$", "", name).strip()
+    name = re.sub(rf"\s*[\[【(]\s*{PRESENTATION_TAG}\s*[\]】)]$", "", name, flags=re.I)
+    suffix = re.search(r"\s+(?:-\s*)?(?:official\s+|special\s+)?(?:music|lyric) video-?$", name, re.I)
+    if suffix and re.search(r"\s+[-–—/]\s+\S", name[:suffix.start()]):
+        name = name[:suffix.start()]
+    name = re.sub(r"\s+MV(?=[「『])", "", name, flags=re.I)
+    if nested := re.fullmatch(r"([^「『]+)『(「[^」]+」)』", name):
+        name = nested[1] + nested[2]
+    return name.strip()
+
+
 def video_credit_candidates(title, artist=None):
     """Propose song and artist pairs from punctuation, pending catalog verification."""
     name = unicodedata.normalize("NFKC", title).strip()
     prefix = re.compile(r"^(?:\[[^\[\]]+\]|\([^()]+\)|【[^【】]+】)\s*")
     while match := prefix.match(name):
         name = name[match.end():]
+    name = _catalog_caption(name)
     # Keep punctuation inside a quoted title, including field separators.
     quotes = r'"[^"]+"|“[^”]+”|‘[^’]+’|「[^」]+」|『[^』]+』'
     separators = r"\s+[/:–—-]\s+|\s*\|\s*"
@@ -122,8 +142,15 @@ def video_credit_candidates(title, artist=None):
         ))
     else:
         fields = re.split(separators, name, maxsplit=3)
+        if len(fields) == 1 and name.count("/") == 1 and (
+                "／" in title or re.search(r"/[^/]+\s+[（(]TVアニメ", title, re.I)):
+            fields = [part.strip() for part in name.split("/")]
         if len(fields) >= 2:
             left, right = fields[:2]
+            if re.fullmatch(r"#[^#\s]+", left):
+                left = left[1:]
+            if alias := re.fullmatch(r"([ぁ-ヿ㐀-鿿]+)\s*\([A-Za-z .-]+\)", left):
+                left = alias[1]
             proposals.extend(((left, right), (right, left)))
     return list(dict.fromkeys((song, singer) for song, singer in proposals
                              if song and singer and (not artist or credit_key(singer) == credit_key(artist))))
