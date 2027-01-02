@@ -162,7 +162,7 @@ def video_credit_candidates(title, artist=None):
                 left = alias[1]
             proposals.extend(((left, right), (right, left)))
     return list(dict.fromkeys((song, singer) for song, singer in proposals
-                             if song and singer and (not artist or credit_key(singer) == credit_key(artist))))
+                             if song and singer and (not artist or collaboration_key(singer) == collaboration_key(artist))))
 
 
 def credit_key(value):
@@ -204,7 +204,7 @@ def lyric_candidates(title, artist):
 
 
 def collaboration_key(credit):
-    return re.sub(r"\s*[✕×]\s*", "×", credit_key(credit))
+    return re.sub(r"\s*[✕×&,、]\s*", "×", credit_key(credit))
 
 
 def caption_lyric_candidates(caption, artist, duration):
@@ -213,7 +213,7 @@ def caption_lyric_candidates(caption, artist, duration):
     pairs = video_credit_candidates(caption)
     normalized = unicodedata.normalize("NFKC", caption).strip()
     for song, singer in pairs:
-        if artist and credit_key(singer) != credit_key(artist):
+        if artist and collaboration_key(singer) != collaboration_key(artist):
             continue
         matches.extend(entry for entry in lyric_candidates(song, singer)
                        if entry.get("plainLyrics") or entry.get("syncedLyrics"))

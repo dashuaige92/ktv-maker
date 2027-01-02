@@ -242,3 +242,16 @@ class BilingualTitleTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 fetch.return_value = [bad]
                 self.assertEqual(batch.subtitle_candidates(title, "Cloud", 90), [])
+
+
+class TopicCatalogHitTests(unittest.TestCase):
+    def test_localized_search_with_existing_catalog_text(self):
+        metadata = dict(title="Snowfall", artist="Winter Sky", channel="Winter Sky - Topic")
+        row = dict(duration=80, plainLyrics="A paper lantern floats away")
+        with patch("batch.lyric_candidates", return_value=[row]), patch("batch.music_video_credits") as credits:
+            for override, model, expected in [({}, "model", True), ({"candidate": 1}, "model", False),
+                                               ({}, None, False)]:
+                result = batch.recording_candidates("source", metadata, 80, override, model)
+                self.assertEqual(result[2], [row])
+                self.assertEqual(result[-1], expected)
+            credits.assert_not_called()

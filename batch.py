@@ -244,8 +244,13 @@ def recording_candidates(video_id, metadata, duration, override, model):
     reference_aliases = []
     allow_romaji = False
     candidates = lyric_candidates(title, artist)
-    if (not candidates and (metadata.get("channel") or "").endswith(" - Topic")
-            and not any(k in override for k in ("artist", "title", "candidate", "utaten_url"))):
+    automatic_topic = ((metadata.get("channel") or "").endswith(" - Topic")
+            and not any(k in override for k in ("artist", "title", "candidate", "utaten_url")))
+    # A catalog hit does not establish that its text matches the vocals.
+    if (automatic_topic and model is not None and artist and artist.isascii()
+            and re.fullmatch(r"[A-Za-z]+", title)):
+        allow_romaji = True
+    if automatic_topic and not candidates:
         track, singer = music_video_credits(YOUTUBE + video_id, title, topic_id=video_id)
         if singer and (credit_key(track), credit_key(singer)) != (credit_key(title), credit_key(artist)):
             alternate = lyric_candidates(track, singer)

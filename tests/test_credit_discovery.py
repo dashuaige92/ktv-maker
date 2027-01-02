@@ -52,3 +52,12 @@ class CreditDiscoveryTests(unittest.TestCase):
             self.assertEqual(fetch.call_count, 5 if first else 1)
             self.assertEqual(rows[0][1:], ("月野", "z"))
             self.assertNotIsInstance(rows[0][0], utaten.ConfirmedLyrics)
+
+    def test_duet_catalog_separators_preserve_order_and_members(self):
+        caption = "Rain✕山川「風車」Official Music Video"
+        row = dict(trackName="風車", artistName="Rain & 山川", duration=80,
+                   plainLyrics="小さな風を集めよう")
+        others = [dict(row, artistName=name) for name in
+                  ("山川, Rain", "Rain", "Rain & 山川 & 木", "Rain山川")]
+        with patch.object(lookup, "get_json", side_effect=[[], others + [row]]):
+            self.assertEqual(lookup.caption_lyric_candidates(caption, "Rain × 山川", 80), [row])
