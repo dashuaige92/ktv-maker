@@ -487,6 +487,19 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
                     accepted = align_reference(reference, stem, "full-vocal stem", attempts=attempts, identity=identity)
                     if accepted is not None:
                         return accepted
+        # A provider may change or drop a previously aligned reference.
+        # Recover only its text, after current references have had priority.
+        if automatic and not cover:
+            recovered = checkpoint_reference(job)
+            if recovered and tuple(recovered) not in tried:
+                available.add("checkpoint")
+                reference = "checkpoint", recovered, artist, "", False
+                attempts = []
+                for track, source in ((audio, "original mix"), (stem, "full-vocal stem")):
+                    accepted = align_reference(reference, track or full_vocal_track(audio),
+                                               source, attempts=attempts)
+                    if accepted is not None:
+                        return accepted
         failure = ("the lyric text we found did not match the vocals" if available
                    else "we couldn't find published lyrics or verified subtitles")
         if not provided:
@@ -509,6 +522,27 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
     error = LyricsNeeded("No usable timing from timed LRC, published lyrics with Whisper, or verified subtitles.")
     error.public_reason = failure
     raise error
+
+
+def checkpoint_reference(job):
+    """Require a matching timing record. Its digest checks consistency only."""
+    try:
+        draft = (job / "transcription-draft.lrc").read_text(encoding="utf-8")
+        lines = candidate_lines(draft)
+    except (OSError, ValueError):
+        return []
+    for path in job.glob("verified-timing-*.json"):
+        key = path.stem.removeprefix("verified-timing-")
+        if not re.fullmatch("[0-9a-f]{64}", key):
+            continue
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (isinstance(record, dict) and record.get("lrc") == draft
+                and record.get("digest") == hashlib.sha256((key + draft).encode()).hexdigest()):
+            return lines
+    return []
 
 
 def candidate_lines(source):

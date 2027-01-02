@@ -1,3 +1,5 @@
+import hashlib
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -40,6 +42,26 @@ class LyricFallbackTests(unittest.TestCase):
     def lookup(self):
         return batch.timed_lyrics("fixture", self.audio, 90, SimpleNamespace(nextfire=None),
                                   self.override, self.job)
+
+    def test_recover_changed_catalog_only_after_vocal_verification(self):
+        self.override.clear()
+        self.mock("lookup_song", (dict(title="Lake", artist="Cloud"), None))
+        draft = self.job / "transcription-draft.lrc"
+        draft.write_text(self.timed, encoding="utf-8")
+        key = "a" * 64
+        cache = self.job / f"verified-timing-{key}.json"
+        cache.write_text(json.dumps(dict(lrc=self.timed, digest="bad")), encoding="utf-8")
+        self.assertEqual(batch.checkpoint_reference(self.job), [])
+        digest = hashlib.sha256((key + self.timed).encode()).hexdigest()
+        cache.write_text(json.dumps(dict(lrc=self.timed, digest=digest)), encoding="utf-8")
+        self.assertEqual(self.lookup()[2], self.subtitles.return_value)
+        self.assertEqual(draft.read_text(encoding="utf-8"), self.timed)
+        fresh = self.timed.replace("00:01", "00:02")
+        self.transcribe.side_effect = lambda lines, track, *args, **kwargs: (
+            fresh if lines == self.plain[:2] and track == self.stem else None)
+        self.assertEqual(self.lookup()[2], draft)
+        self.assertEqual(draft.read_text(encoding="utf-8"), fresh)
+        self.assertEqual(batch.checkpoint_reference(self.job), [])
 
     def test_instrumental_version_needs_vocal_source_on_repeat(self):
         self.override.clear()
