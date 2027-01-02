@@ -378,7 +378,14 @@ def iter_lyric_pages(title, artist, url, *, allow_romaji, verify_vocals=False):
                 if phonetic or len(seen) >= 5:
                     return
                 try:
-                    listing = search_lyric_pages(term, artist)
+                    # If Latin credits produced only provisional hits, spend
+                    # the remaining artist query on the distinctive title.
+                    # Localized credits still require vocal verification.
+                    if (not term and unconfirmed and search_title == title
+                            and artist.isascii() and re.fullmatch(r"[A-Za-z]+", title)):
+                        listing = search_lyric_pages(title, None)
+                    else:
+                        listing = search_lyric_pages(term, artist)
                 except (OSError, ValueError):
                     if not index and not verify_vocals:
                         raise

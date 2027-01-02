@@ -118,8 +118,9 @@ def _catalog_caption(name):
     name = re.sub(r"\s+#[^\s#]+$", "", name).strip()
     name = COLLAB_VIDEO.sub("", name)
     name = re.sub(rf"\s*[\[【(]\s*{PRESENTATION_TAG}\s*[\]】)]$", "", name, flags=re.I)
-    suffix = re.search(r"\s+(?:-\s*)?(?:official\s+|special\s+)?(?:music|lyric) video-?$", name, re.I)
-    if suffix and re.search(r"\s+[-–—/]\s+\S", name[:suffix.start()]):
+    suffix = re.search(r"(?:\s+|(?<=[」』]))(?:-\s*)?(?:official\s+|special\s+)?(?:music|lyric) video-?$", name, re.I)
+    if suffix and (re.search(r"\s+[-–—/]\s+\S", name[:suffix.start()])
+                   or re.fullmatch(r"[^「『]+[「『].+[」』]", name[:suffix.start()])):
         name = name[:suffix.start()]
     name = re.sub(r"\s+MV(?=[「『])", "", name, flags=re.I)
     if nested := re.fullmatch(r"([^「『]+)『(「[^」]+」)』", name):
@@ -202,6 +203,10 @@ def lyric_candidates(title, artist):
                and (not artist or credit_key(record.get("artistName") or "") == credit_key(artist))]
 
 
+def collaboration_key(credit):
+    return re.sub(r"\s*[✕×]\s*", "×", credit_key(credit))
+
+
 def caption_lyric_candidates(caption, artist, duration):
     """Share the three-record lyric budget across possible credit orders."""
     matches = []
@@ -215,10 +220,10 @@ def caption_lyric_candidates(caption, artist, duration):
         # For a single promotional credit, use the second query for
         # title-only retrieval while still requiring both exact credits.
         if (not matches and len(pairs) == 1 and credit_key(singer)
-                and any(pattern.search(normalized) for pattern in
-                        (COLLAB_VIDEO, THEME_NOTE, EMBEDDED_CREDIT))):
+                and (re.search("[✕×]", singer) or any(pattern.search(normalized) for pattern in
+                        (COLLAB_VIDEO, THEME_NOTE, EMBEDDED_CREDIT)))):
             matches.extend(entry for entry in lyric_candidates(song, None)
-                           if credit_key(entry.get("artistName") or "") == credit_key(singer)
+                           if collaboration_key(entry.get("artistName") or "") == collaboration_key(singer)
                            and (entry.get("plainLyrics") or entry.get("syncedLyrics")))
     matches.sort(key=lambda entry: abs((entry.get("duration") or 0) - duration))
     return matches[:3]
