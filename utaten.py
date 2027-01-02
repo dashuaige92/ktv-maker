@@ -190,12 +190,29 @@ def catalog_lyric_pages(title, artist):
             listing = ""
         # Match both credits in the same result row before opening lyric pages.
         pages = {}
-        for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", listing, re.S):
-            song = re.search(r'<a\b[^>]*href="(/lyric/[a-z]{2}\d+/?)"[^>]*>(.*?)</a>', row, re.S)
-            singer = re.search(r'<a\b[^>]*href="/artist/\d+/?"[^>]*>(.*?)</a>', row, re.S)
-            if (song and singer and same_title(unescape(TAG.sub("", song[2])).strip(), title)
-                    and normalized(unescape(TAG.sub("", singer[1]))) == normalized(artist)):
-                pages.setdefault(song[1].rstrip("/"), BASE + song[1])
+        listing = canonical_markup(listing)
+        listing = HTML_RUBY.sub(lambda m: m[1] or m[2], listing)
+        listing = READING.sub(r"\1", listing)
+        for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", listing, re.S | re.I):
+            artists, songs = set(), {}
+            for link, label in re.findall(
+                    r"""<a\b[^>]*?\shref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""",
+                    row, re.S | re.I):
+                target = unescape(link)
+                if target.startswith("/"):
+                    target = BASE + target
+                if not re.fullmatch(r"https://(?:www\.)?utaten\.com/(?:artist/\d+|lyric/[a-z]{2}\d+)/?", target):
+                    continue
+                path = urlsplit(target).path
+                text = unescape(TAG.sub("", label)).strip()
+                if path.startswith("/artist/"):
+                    if normalized(text) != normalized(artist):
+                        continue
+                    artists.add(path.rstrip("/"))
+                elif same_title(text, title):
+                    songs.setdefault(path.rstrip("/"), validated_url(target))
+            if len(artists) == 1 and len(songs) == 1:
+                pages.update(songs)
                 if len(pages) == 5:
                     break
         if pages:

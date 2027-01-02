@@ -358,3 +358,22 @@ class RomanizedReferenceTests(unittest.TestCase):
                                  ["風を集めて", "青い舟に乗る"])
                 self.assertFalse(self.search(page("空 Blue Sky", name + " Duo"))[0])
                 self.assertFalse(self.search(page("空 Blue Sky Live", name))[0])
+
+class CatalogMarkupTests(unittest.TestCase):
+    def test_catalog_links_and_ruby_still_require_page_confirmation(self):
+        listing = """<tr><td><a href='https://utaten.com/lyric/ja42/'><img></a>
+            <a href='https://www.utaten.com/lyric/ja42/'>Blue Boat</a></td>
+            <td><a href = '/artist/4/'><ruby>雲<rt>くも</rt></ruby></a></td></tr>"""
+        with patch.object(utaten, "fetch", side_effect=[listing, page("Blue Boat", "雲")]):
+            result, = utaten.vocal_lyric_pages("Blue Boat", "雲", catalog_first=True)
+        self.assertIsInstance(result[0], utaten.ConfirmedLyrics)
+        self.assertEqual(result[2], "https://utaten.com/lyric/ja42/")
+
+    def test_catalog_rejects_foreign_links_and_preserves_limit(self):
+        listing = "".join(
+            f"<tr><td><a href='{host}/lyric/ja{i}/'>Lake</a></td>"
+            "<td><a href='/artist/42/'>Cloud</a></td></tr>"
+            for i, host in enumerate(["https://example.org"] + [""] * 7))
+        with patch.object(utaten, "fetch", return_value=listing):
+            self.assertEqual(utaten.catalog_lyric_pages("Lake", "Cloud"),
+                             [f"https://utaten.com/lyric/ja{i}/" for i in range(1, 6)])
