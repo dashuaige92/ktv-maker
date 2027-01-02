@@ -137,6 +137,22 @@ class LyricFallbackTests(unittest.TestCase):
         self.assertEqual([call.args[1] for call in self.transcribe.call_args_list],
                          [self.audio, self.stem])
 
+    def test_caption_search_after_rejected_page_or_empty_catalog_record(self):
+        self.override.clear()
+        raw = "Cloud / Lake -Special Lyric Video-"
+        self.mock("lookup_song", (dict(title=raw, artist=None, fallback_title=True), None))
+        row = dict(trackName="Lake", artistName="Cloud", plainLyrics="\n".join(self.plain))
+        search = self.mock("caption_lyric_candidates", [row])
+        for rejected in (False, True):
+            with self.subTest(rejected=rejected):
+                self.entries[:] = [] if rejected else [dict(duration=90, plainLyrics=None)]
+                self.utaten.return_value = [(["Drift past the pier"], "Mist", "")] if rejected else []
+                self.transcribe.side_effect = [None, None, self.timed] if rejected else [self.timed]
+                search.reset_mock()
+                self.assertEqual(self.lookup()[:2], ("Lake", "Cloud"))
+                search.assert_called_once_with(raw, None, 90)
+                self.assertEqual(self.transcribe.call_args.args[0], self.plain)
+
     def test_unconfirmed_structured_credits_do_not_replace_source(self):
         raw = "[misc] Lake / Cloud / Label"
         self.override.clear()

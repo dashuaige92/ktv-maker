@@ -433,7 +433,10 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
                 caption = metadata.get("video_title", title)
                 if published:
                     structured = confirmed_video_references(caption, artist)
-                elif not available and not lines and not candidates:
+                elif not lines and not any(entry.get("plainLyrics") or entry.get("syncedLyrics")
+                                           for entry in candidates):
+                    # Rejected unconfirmed pages and metadata-only rows supply
+                    # no usable text. Confirmed pages already stop above.
                     # Keep parsed credits provisional until the vocals match.
                     entries = caption_lyric_candidates(caption, artist, duration)
                     structured = ((*ref, False, (entry["trackName"], artist or entry["artistName"]))
