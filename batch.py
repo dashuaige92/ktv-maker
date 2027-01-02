@@ -20,7 +20,7 @@ import os
 import split
 from artwork import source_cover
 from ktv import INLINE, KANA, RUBY, audio_duration, file_digest, parse_lrc
-from lookup import display_credits, music_video_credits, credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args, video_credit_candidates, video_lyric_titles
+from lookup import caption_lyric_candidates, display_credits, music_video_credits, credit_key, get_json, lookup_song, lyric_candidates, youtube_id, yt_dlp_args, video_credit_candidates, video_lyric_titles
 from lyric_timing import plain_lines, transcribe_lines
 from subtitle_lyrics import caption_lrc
 from upload import DEFAULT_VISIBILITY, VISIBILITIES, save_json
@@ -429,8 +429,16 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
             fallback = ((*ref, None) for ref in
                         video_lyric_references(title, artist, video_aliases, cover, published=published))
             structured = ()
-            if published and automatic and not cover and metadata.get("fallback_title"):
-                structured = confirmed_video_references(metadata.get("video_title", title), artist)
+            if automatic and not cover and metadata.get("fallback_title"):
+                caption = metadata.get("video_title", title)
+                if published:
+                    structured = confirmed_video_references(caption, artist)
+                elif not available and not lines and not candidates:
+                    # Keep parsed credits provisional until the vocals match.
+                    entries = caption_lyric_candidates(caption, artist, duration)
+                    structured = ((*ref, False, (entry["trackName"], artist or entry["artistName"]))
+                                  for entry in entries
+                                  for ref in candidate_references([entry], [], artist, False))
             attempted = []
             for label, text, credit, page, is_cover, identity in chain(structured, regular, fallback):
                 if not published:
@@ -455,15 +463,15 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
                     error.public_reason = "we found the UtaTen lyrics but could not align them to the recording"
                     raise error
                 attempts = [] if label == "LRCLIB" else None
-                attempted.append((reference, attempts))
-                accepted = align_reference(reference, audio, "original mix", attempts=attempts)
+                attempted.append((reference, attempts, identity))
+                accepted = align_reference(reference, audio, "original mix", attempts=attempts, identity=identity)
                 if accepted is not None:
                     return accepted
             if attempted:
                 if stem is None:
                     stem = full_vocal_track(audio)
-                for reference, attempts in attempted:
-                    accepted = align_reference(reference, stem, "full-vocal stem", attempts=attempts)
+                for reference, attempts, identity in attempted:
+                    accepted = align_reference(reference, stem, "full-vocal stem", attempts=attempts, identity=identity)
                     if accepted is not None:
                         return accepted
         failure = ("the lyric text we found did not match the vocals" if available

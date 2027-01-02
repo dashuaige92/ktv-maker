@@ -194,6 +194,18 @@ def lyric_candidates(title, artist):
                and (not artist or credit_key(record.get("artistName") or "") == credit_key(artist))]
 
 
+def caption_lyric_candidates(caption, artist, duration):
+    """Share the three-record lyric budget across possible credit orders."""
+    matches = []
+    for song, singer in video_credit_candidates(caption):
+        if artist and credit_key(singer) != credit_key(artist):
+            continue
+        matches.extend(entry for entry in lyric_candidates(song, singer)
+                       if entry.get("plainLyrics") or entry.get("syncedLyrics"))
+    matches.sort(key=lambda entry: abs((entry.get("duration") or 0) - duration))
+    return matches[:3]
+
+
 def synced_candidates(title: str, artist: str, duration: float | None):
     matches = [record for record in lyric_candidates(title, artist) if record.get("syncedLyrics")]
     if duration is not None:

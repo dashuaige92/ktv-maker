@@ -31,3 +31,25 @@ class CatalogCaptionTests(unittest.TestCase):
         self.assertEqual(video_credit_candidates("Cloud「Rain / Sun」MV", "Cloud"),
                          [("Rain / Sun", "Cloud")])
         self.assertEqual(video_credit_candidates("A/B"), [])
+
+    def test_caption_records_require_both_credits_and_share_limit(self):
+        from unittest.mock import patch
+        from lookup import caption_lyric_candidates
+
+        def search(endpoint, track_name, artist_name):
+            return [dict(trackName="Lake", artistName=credit, duration=seconds,
+                         plainLyrics="Fold the paper boat")
+                    for credit, seconds in (("Mist", 90), ("Cloud", 82), ("Cloud", 86),
+                                            ("Cloud", 89), ("Cloud", 93))]
+
+        with patch("lookup.get_json", side_effect=search):
+            for caption in ("Lake／Cloud", "Cloud / Lake - MUSIC VIDEO",
+                            "アニメ『町』ノンクレジット映像【Cloud「Lake」】",
+                            "Cloud – Lake (Official Music Video) [TVアニメ『町』主題歌]",
+                            "Cloud 『「Lake」（アニメ「町」テーマ）』",
+                            "Cloud「Lake（ＴＶアニメ「町」OPテーマ）」Music Video(2Chorus)",
+                            "アニメ「町」× Cloud「Lake」コラボレーションMusic Video"):
+                with self.subTest(caption=caption):
+                    rows = caption_lyric_candidates(caption, None, 90)
+                    self.assertEqual([r["duration"] for r in rows], [89, 93, 86])
+                    self.assertEqual(caption_lyric_candidates(caption, "Mist", 90), [])

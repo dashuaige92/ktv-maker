@@ -124,6 +124,19 @@ class LyricFallbackTests(unittest.TestCase):
                 with self.assertRaisesRegex(batch.LyricsNeeded, "Confirmed UtaTen"):
                     self.lookup()
 
+    def test_caption_lrclib_credits_require_vocal_match(self):
+        self.override.clear()
+        self.entries.clear()
+        self.utaten.return_value = []
+        raw = "Cloud / Lake - MUSIC VIDEO"
+        self.mock("lookup_song", (dict(title=raw, artist=None, fallback_title=True), None))
+        row = dict(trackName="Lake", artistName="Cloud", plainLyrics="\n".join(self.plain))
+        self.mock("caption_lyric_candidates", [row])
+        self.transcribe.side_effect = [None, self.timed]
+        self.assertEqual(self.lookup()[:2], ("Lake", "Cloud"))
+        self.assertEqual([call.args[1] for call in self.transcribe.call_args_list],
+                         [self.audio, self.stem])
+
     def test_unconfirmed_structured_credits_do_not_replace_source(self):
         raw = "[misc] Lake / Cloud / Label"
         self.override.clear()
