@@ -100,6 +100,9 @@ def video_lyric_titles(title, artist, channel):
     return variants, cover
 
 
+COLLAB_VIDEO = re.compile(r"(?<=[」』])\s*コラボ(?:レーション)?\s*(?:music\s+video|mv)$", re.I)
+
+
 def _catalog_caption(name):
     """Remove video promotion around credits before looking for quoted songs."""
     # A show name can itself be quoted, even inside the song's outer quotes.
@@ -109,6 +112,7 @@ def _catalog_caption(name):
         name = embedded[1]
     name = re.sub(r"^アニメ[「『][^」』]+[」』]\s*×\s*", "", name)
     name = re.sub(r"\s+#[^\s#]+$", "", name).strip()
+    name = COLLAB_VIDEO.sub("", name)
     name = re.sub(rf"\s*[\[【(]\s*{PRESENTATION_TAG}\s*[\]】)]$", "", name, flags=re.I)
     suffix = re.search(r"\s+(?:-\s*)?(?:official\s+|special\s+)?(?:music|lyric) video-?$", name, re.I)
     if suffix and re.search(r"\s+[-–—/]\s+\S", name[:suffix.start()]):
@@ -197,11 +201,19 @@ def lyric_candidates(title, artist):
 def caption_lyric_candidates(caption, artist, duration):
     """Share the three-record lyric budget across possible credit orders."""
     matches = []
-    for song, singer in video_credit_candidates(caption):
+    pairs = video_credit_candidates(caption)
+    for song, singer in pairs:
         if artist and credit_key(singer) != credit_key(artist):
             continue
         matches.extend(entry for entry in lyric_candidates(song, singer)
                        if entry.get("plainLyrics") or entry.get("syncedLyrics"))
+        # Use the query previously spent on the promotional suffix to
+        # recover records missed by the provider's combined search.
+        if (not matches and len(pairs) == 1 and credit_key(singer)
+                and COLLAB_VIDEO.search(unicodedata.normalize("NFKC", caption).strip())):
+            matches.extend(entry for entry in lyric_candidates(song, None)
+                           if credit_key(entry.get("artistName") or "") == credit_key(singer)
+                           and (entry.get("plainLyrics") or entry.get("syncedLyrics")))
     matches.sort(key=lambda entry: abs((entry.get("duration") or 0) - duration))
     return matches[:3]
 

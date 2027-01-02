@@ -53,3 +53,22 @@ class CatalogCaptionTests(unittest.TestCase):
                     rows = caption_lyric_candidates(caption, None, 90)
                     self.assertEqual([r["duration"] for r in rows], [89, 93, 86])
                     self.assertEqual(caption_lyric_candidates(caption, "Mist", 90), [])
+
+    def test_collaboration_search_reuses_promotion_query_for_exact_credit(self):
+        from unittest.mock import patch
+        from lookup import caption_lyric_candidates
+
+        caption = "アニメ「風の庭」× Meadow「Paper Sky」コラボレーションMusic Video"
+        self.assertEqual(video_credit_candidates(caption), [("Paper Sky", "Meadow")])
+        row = dict(trackName="Paper Sky", artistName="Meadow", duration=95,
+                   plainLyrics="We fold the clouds into little wings")
+        results = [dict(row, artistName="Hill"), dict(row, trackName="Paper Sky Live"), row]
+        with patch("lookup.get_json", side_effect=[[dict(row, plainLyrics=None)], results]) as search:
+            self.assertEqual(caption_lyric_candidates(caption, None, 95), [row])
+            self.assertEqual([call.kwargs for call in search.call_args_list],
+                             [dict(track_name="Paper Sky", artist_name="Meadow"),
+                              dict(track_name="Paper Sky")])
+        with patch("lookup.get_json", return_value=[row]) as search:
+            self.assertEqual(caption_lyric_candidates(caption, "Hill", 95), [])
+            self.assertEqual(caption_lyric_candidates(caption, None, 95), [row])
+            search.assert_called_once()
