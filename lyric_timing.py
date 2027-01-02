@@ -270,6 +270,24 @@ def exact_anchors(lines, words, duration, *, paired_short=False):
     return rows, coverage
 
 
+def paired_kana_timing(lines, mix, stem, duration):
+    # Short kana lines can fall below the three-character matching block
+    # minimum. Require unique whole-word placements on both recordings.
+    def fold(text):
+        return "".join(chr(ord(c) - 96) if "ァ" <= c <= "ヶ" else c
+                       for c in exact_phrase(text))
+
+    keys = [fold(line) for line in lines]
+    rows = []
+    for words in (mix, stem):
+        track = [(start, end, fold(word)) for start, end, word in words]
+        anchors = exact_anchors(keys, track, duration, paired_short=True)
+        if not anchors or anchors[1] != 1.0:
+            return None
+        rows.append(anchors[0])
+    return merge_matches(lines, *rows, 1.0, 1.0, duration)
+
+
 def exact_line_timing(lines, words, duration, stem=None):
     primary = exact_anchors(lines, words, duration)
     if primary and all(primary[0]):
@@ -560,6 +578,8 @@ def match_recording(lines, words, japanese, vocals, duration, nextfire, attempts
                     for line, left, right in zip(lines, mix[0], stem[0]))
                 if shared_long >= 2:
                     result = merge_matches(lines, mix[0], stem[0], mix[1], stem[1], duration)
+    if result is None and previous is not None and japanese:
+        result = paired_kana_timing(lines, previous, words, duration)
     if result is None and previous is not None:
         # Backing responses may be absent from both transcripts. Keep the
         # published display text and require every lead on both tracks.
