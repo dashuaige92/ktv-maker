@@ -213,6 +213,27 @@ class LyricFallbackTests(unittest.TestCase):
         self.full_vocals.assert_called_once_with(self.audio)
         self.subtitles.assert_not_called()
 
+    def test_japanese_page_pairs_tracks_before_duplicate_lrc(self):
+        lines = ["あさひがのぼる", "きりをぬけて", "ふねはすすむ", "まどにうつる", "ほしのかけら"]
+        self.utaten.return_value = [(lines, "Cloud", "fixture")]
+        self.entries[:] = [dict(duration=90, plainLyrics="\n".join(lines))]
+        self.transcribe.side_effect = lyric_timing.transcribe_lines
+        words = [(3*i + 1, 3*i + 2, line) for i, line in enumerate(lines)]
+        mix = words[:1] + words[2:]
+        stem = words[:3] + words[4:]
+        with patch("lyric_timing.transcript", side_effect=[mix, stem] * 2):
+            for _ in range(2):
+                draft = self.lookup()[2].read_text(encoding="utf-8")
+                self.assertIn("[00:04.000]" + lines[1], draft)
+                self.assertIn("[00:10.000]" + lines[3], draft)
+        self.subtitles.assert_not_called()
+
+        # Even with a previous draft, conflicting clocks must fall through.
+        shifted = [(a + 2, b + 2, line) for a, b, line in stem]
+        with patch("lyric_timing.transcript", side_effect=[mix, shifted]):
+            self.lookup()
+        self.subtitles.assert_called_once()
+
     def test_rejected_page_advances_to_next_search_result(self):
         first = "https://utaten.com/lyric/ja123/"
         second = "https://utaten.com/lyric/ja456/"

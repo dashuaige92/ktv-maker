@@ -470,7 +470,12 @@ def timed_lyrics(video_id, audio, duration, args, override, job, *, attribution=
                     error = LyricsNeeded("Confirmed UtaTen lyrics need timing review: " + page)
                     error.public_reason = "we found the UtaTen lyrics but could not align them to the recording"
                     raise error
-                attempts = [] if label == "LRCLIB" else None
+                # A Japanese page can also appear verbatim in LRCLIB and
+                # be deduplicated below. Keep its mix evidence per page.
+                # Filling a gap requires at least two other shared lines.
+                pair_page = label == "UtaTen" and len(text) >= 3 and any(
+                    KANA.search(line) for line in text)
+                attempts = [] if label == "LRCLIB" or pair_page else None
                 attempted.append((reference, attempts, identity))
                 accepted = align_reference(reference, audio, "original mix", attempts=attempts, identity=identity)
                 if accepted is not None:
