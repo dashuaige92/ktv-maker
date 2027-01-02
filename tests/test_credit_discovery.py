@@ -29,3 +29,26 @@ class CreditDiscoveryTests(unittest.TestCase):
         self.assertEqual(fetch.call_count, 5)
         self.assertEqual(rows[1][1:], ("朝霧", "b"))
         self.assertNotIsInstance(rows[1][0], utaten.ConfirmedLyrics)
+
+    def test_duet_catalog_query_checks_full_credit_after_title_search(self):
+        from urllib.parse import parse_qs, urlsplit
+        row = ('<tr><td><a href="/artist/43/">Pine &amp; 雪</a></td>'
+               '<td><a href="/lyric/ab123/">朝の庭</a></td></tr>')
+        solo = row.replace(" &amp; 雪", "").replace("ab123", "ab124")
+        with patch.object(utaten, "fetch", return_value=solo + row) as fetch:
+            pages = utaten.catalog_lyric_pages("朝の庭", "Pine✕雪")
+        self.assertEqual(pages, ["https://utaten.com/lyric/ab123/"])
+        self.assertEqual(parse_qs(urlsplit(fetch.call_args.args[0]).query), {"title": ["朝の庭"]})
+
+    def test_localized_title_search_survives_empty_or_full_first_listing(self):
+        page = ('<h2 class="newLyricTitle__main">Moonlit</h2>'
+                '<a href="/artist/51/"><span itemprop="name">月野</span></a>'
+                '<div class="hiragana">星を拾って<br>窓に並べる</div>')
+        for first in ([], list("abcde")):
+            with (patch.object(utaten, "search_lyric_pages", side_effect=[first, ["z"]]) as search,
+                  patch.object(utaten, "fetch", side_effect=lambda link: page if link == "z" else "") as fetch):
+                rows = list(utaten.vocal_lyric_pages("Moonlit", "Moon Field", allow_romaji=True))
+            self.assertEqual(search.call_args, call("Moonlit", None))
+            self.assertEqual(fetch.call_count, 5 if first else 1)
+            self.assertEqual(rows[0][1:], ("月野", "z"))
+            self.assertNotIsInstance(rows[0][0], utaten.ConfirmedLyrics)

@@ -185,7 +185,12 @@ def validated_url(url):
 def catalog_lyric_pages(title, artist):
     if title and artist:
         try:
-            listing = fetch(BASE + "/lyric/search?" + urlencode({"artist_name": artist, "title": title}))
+            # Collaboration separators vary across catalogs. Search by title
+            # but still require the full credit in both row and detail page.
+            params = {"artist_name": artist, "title": title}
+            if re.search(r"\w\s*[✕×]\s*\w", artist):
+                del params["artist_name"]
+            listing = fetch(BASE + "/lyric/search?" + urlencode(params))
         except (OSError, ValueError):
             listing = ""
         # Match both credits in the same result row before opening lyric pages.
@@ -370,26 +375,33 @@ def iter_lyric_pages(title, artist, url, *, allow_romaji, verify_vocals=False):
                      or re.fullmatch(r"[A-Za-z][A-Za-z '’]*", title.strip()))):
             terms.append("")
 
+        localized_search = (verify_vocals and len(terms) == 2 and not terms[-1]
+                            and artist.isascii() and re.fullmatch(r"[A-Za-z]+", title))
+
         def discover():
             # Unrelated hits should not suppress a more useful query. Finish
             # each listing for ambiguity checks and share one page budget.
             seen = set()
+            remaining = ()
             for index, term in enumerate(terms):
                 if phonetic or len(seen) >= 5:
                     return
                 try:
-                    # If Latin credits produced only provisional hits, spend
-                    # the remaining artist query on the distinctive title.
-                    # Localized credits still require vocal verification.
-                    if (not term and unconfirmed and search_title == title
-                            and artist.isascii() and re.fullmatch(r"[A-Za-z]+", title)):
+                    if localized_search and not term:
                         listing = search_lyric_pages(title, None)
                     else:
                         listing = search_lyric_pages(term, artist)
                 except (OSError, ValueError):
                     if not index and not verify_vocals:
                         raise
-                    continue
+                    listing = []
+                if localized_search:
+                    # Reserve two slots for localized credits, filling unused
+                    # slots from the first listing within the same page cap.
+                    if index == 0:
+                        listing, remaining = listing[:3], listing[3:]
+                    else:
+                        listing = [*listing, *remaining]
                 for link in listing:
                     key = link.rstrip("/")
                     if key not in seen:
