@@ -420,6 +420,30 @@ def spelling_key(text):
     return "".join(result)
 
 
+def expand_contractions(text):
+    # Leave ambiguous endings like 's and 'd intact.
+    text = re.sub(r"\bi['’]m\b", "i am", text, flags=re.I)
+    text = re.sub(r"\b(you|we|they)['’]re\b", r"\1 are", text, flags=re.I)
+    return re.sub(r"\b(i|you|we|they)['’]ve\b", r"\1 have", text, flags=re.I)
+
+
+def contraction_matches(lines, mix, stem, duration):
+    expanded = [expand_contractions(line) for line in lines]
+    short = any(len(exact_phrase(line)) < 3 for line in lines)
+    changed = expanded != list(lines)
+    rows = []
+    for track in (mix, stem):
+        words = [(a, b, expand_contractions(word)) for a, b, word in track]
+        changed |= any(new != old for (_, _, new), (_, _, old) in zip(words, track))
+        anchors = exact_anchors(expanded, words, duration, paired_short=short)
+        if not anchors or anchors[1] != 1.0:
+            return None
+        rows.append(anchors[0])
+    if not changed:
+        return None
+    return merge_matches(lines, rows[0], rows[1], 1.0, 1.0, duration)
+
+
 def spelling_matches(lines, mix, stem, duration):
     keys = [spelling_key(line) for line in lines]
     if sum(len(key) >= 3 for key in keys) < 2:
@@ -555,6 +579,8 @@ def match_recording(lines, words, japanese, vocals, duration, nextfire, attempts
                     result = merge_matches(lines, stem[0], full[0], 1.0, 1.0, duration)
     if result is None and previous is not None:
         result = spelling_matches(lines, previous, words, duration)
+    if result is None and previous is not None and not japanese:
+        result = contraction_matches(lines, previous, words, duration)
     if result is None and japanese and nextfire:
         result = acoustic_line_timing(lines, words, vocals, Path(nextfire), duration)
     return result
