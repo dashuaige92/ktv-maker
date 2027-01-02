@@ -185,7 +185,7 @@ def validated_url(url):
 def catalog_lyric_pages(title, artist):
     if title and artist:
         try:
-            listing = fetch(BASE + "/lyric/search?" + urlencode({"artist_name": artist}))
+            listing = fetch(BASE + "/lyric/search?" + urlencode({"artist_name": artist, "title": title}))
         except (OSError, ValueError):
             listing = ""
         # Match both credits in the same result row before opening lyric pages.

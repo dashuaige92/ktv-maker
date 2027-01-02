@@ -39,7 +39,7 @@ class RomanizedReferenceTests(unittest.TestCase):
             result, = utaten.vocal_lyric_pages("Blue Boat", "Cloud", catalog_first=True)
         self.assertIsInstance(result[0], utaten.ConfirmedLyrics)
         self.assertEqual(result[2], "https://utaten.com/lyric/ja3/")
-        self.assertEqual(parse_qs(urlsplit(fetch.call_args_list[0].args[0]).query), {"artist_name": ["Cloud"]})
+        self.assertEqual(parse_qs(urlsplit(fetch.call_args_list[0].args[0]).query), {"artist_name": ["Cloud"], "title": ["Blue Boat"]})
 
     def test_google_error_uses_yahoo_without_logging_the_key(self):
         url = "https://utaten.com/lyric/ja1/"
@@ -377,3 +377,23 @@ class CatalogMarkupTests(unittest.TestCase):
         with patch.object(utaten, "fetch", return_value=listing):
             self.assertEqual(utaten.catalog_lyric_pages("Lake", "Cloud"),
                              [f"https://utaten.com/lyric/ja{i}/" for i in range(1, 6)])
+
+    def test_catalog_targets_song_beyond_first_artist_page(self):
+        from urllib.parse import parse_qs, urlsplit
+        from lookup import video_credit_candidates
+
+        caption = "アニメ「月の港」× Cloud「Rain & Sun」コラボレーションMusic Video"
+        pair, = video_credit_candidates(caption)
+
+        def fetch(url):
+            if url.endswith("/lyric/ja45/"):
+                return page("Rain & Sun", "Cloud")
+            query = parse_qs(urlsplit(url).query)
+            self.assertEqual(query, {"artist_name": ["Cloud"], "title": ["Rain & Sun"]})
+            return """<tr><td><a href="/lyric/ja45/">Rain &amp; Sun</a></td>
+                      <td><a href="/artist/4/">Cloud</a></td></tr>"""
+
+        with patch.object(utaten, "fetch", side_effect=fetch) as request:
+            result, = utaten.vocal_lyric_pages(*pair, catalog_first=True)
+        self.assertIsInstance(result[0], utaten.ConfirmedLyrics)
+        self.assertEqual(request.call_count, 2)
