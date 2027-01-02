@@ -72,3 +72,22 @@ class CatalogCaptionTests(unittest.TestCase):
             self.assertEqual(caption_lyric_candidates(caption, "Hill", 95), [])
             self.assertEqual(caption_lyric_candidates(caption, None, 95), [row])
             search.assert_called_once()
+
+    def test_theme_search_recovers_only_exact_credits_after_combined_miss(self):
+        from unittest.mock import patch
+        from lookup import caption_lyric_candidates
+
+        row = dict(trackName="遠い港", artistName="風船", duration=91,
+                   plainLyrics="紙の船を窓に浮かべる")
+        results = [dict(row, artistName="砂"), dict(row, trackName="遠い港 Live"), row]
+        for caption, miss in (
+            ("アニメ『森の灯』ノンクレジットエンディング映像【風船「遠い港」】", []),
+            ("風船　『「遠い港」（テレビアニメ「森の灯」オープニングテーマ）』",
+             [dict(row, plainLyrics=None)]),
+        ):
+            with self.subTest(caption=caption), patch("lookup.get_json", side_effect=[miss, results]) as search:
+                self.assertEqual(caption_lyric_candidates(caption, "砂", 90), [])
+                self.assertEqual(caption_lyric_candidates(caption, None, 90), [row])
+                self.assertEqual([call.kwargs for call in search.call_args_list],
+                                 [dict(track_name="遠い港", artist_name="風船"),
+                                  dict(track_name="遠い港")])

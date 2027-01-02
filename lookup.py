@@ -103,12 +103,16 @@ def video_lyric_titles(title, artist, channel):
 COLLAB_VIDEO = re.compile(r"(?<=[」』])\s*コラボ(?:レーション)?\s*(?:music\s+video|mv)$", re.I)
 
 
+THEME_NOTE = re.compile(r"[(\[][^()\[\]]*(?:主題歌|テーマ|opening theme|ending theme)"
+                        r"[)\]](?=[」』]?\s*(?:music video|mv|$))", re.I)
+EMBEDDED_CREDIT = re.compile(r"ノンクレジット[^【】]*【([^【】]+[「『][^】]+[」』])】$")
+
+
 def _catalog_caption(name):
     """Remove video promotion around credits before looking for quoted songs."""
     # A show name can itself be quoted, even inside the song's outer quotes.
-    name = re.sub(r"[(\[][^()\[\]]*(?:主題歌|テーマ|opening theme|ending theme)"
-                  r"[)\]](?=[」』]?\s*(?:music video|mv|$))", "", name, flags=re.I)
-    if embedded := re.search(r"ノンクレジット[^【】]*【([^【】]+[「『][^】]+[」』])】$", name):
+    name = THEME_NOTE.sub("", name)
+    if embedded := EMBEDDED_CREDIT.search(name):
         name = embedded[1]
     name = re.sub(r"^アニメ[「『][^」』]+[」』]\s*×\s*", "", name)
     name = re.sub(r"\s+#[^\s#]+$", "", name).strip()
@@ -202,15 +206,17 @@ def caption_lyric_candidates(caption, artist, duration):
     """Share the three-record lyric budget across possible credit orders."""
     matches = []
     pairs = video_credit_candidates(caption)
+    normalized = unicodedata.normalize("NFKC", caption).strip()
     for song, singer in pairs:
         if artist and credit_key(singer) != credit_key(artist):
             continue
         matches.extend(entry for entry in lyric_candidates(song, singer)
                        if entry.get("plainLyrics") or entry.get("syncedLyrics"))
-        # Use the query previously spent on the promotional suffix to
-        # recover records missed by the provider's combined search.
+        # For a single promotional credit, use the second query for
+        # title-only retrieval while still requiring both exact credits.
         if (not matches and len(pairs) == 1 and credit_key(singer)
-                and COLLAB_VIDEO.search(unicodedata.normalize("NFKC", caption).strip())):
+                and any(pattern.search(normalized) for pattern in
+                        (COLLAB_VIDEO, THEME_NOTE, EMBEDDED_CREDIT))):
             matches.extend(entry for entry in lyric_candidates(song, None)
                            if credit_key(entry.get("artistName") or "") == credit_key(singer)
                            and (entry.get("plainLyrics") or entry.get("syncedLyrics")))
